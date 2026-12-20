@@ -9,11 +9,10 @@
 
 | 우선순위 | 파일 경로 | 채워야 할 내용 |
 |---|---|---|
-| 1 | `logistics_orchestrator/core/calibration.py` | Hand-Eye 캘리브레이션 행렬(`T_CAMERA_TO_DOBOT`), 미세 오프셋(`FINE_OFFSET_M`), Dobot 안전 작업 영역(`DOBOT_WORKSPACE_LIMITS_M`) 실측값 입력 후 `IS_CALIBRATED = True` 변경 |
+| 1 | `logistics_orchestrator/tools/calibrate_tool.py`<br>`logistics_orchestrator/core/calibration.py` | 현장에서 4~6개 기준점 CSV 기록 → `python tools/calibrate_tool.py --csv <파일>.csv`로 행렬 자동 계산 → 출력된 `T_CAMERA_TO_DOBOT`을 `core/calibration.py`에 붙여넣기 후 `IS_CALIBRATED = True` 변경 |
 | 2 | `logistics_orchestrator/config.py` | Dobot이 물체를 내려놓을 컨베이어 레일 시작점 실측 좌표(`rail_drop_pose_m`) 입력 |
-| 3 | `logistics_orchestrator/adapters/ros2_adapters.py` | `ROS2VisionAdapter` (`/vision/detect_object` Service 연결) |
-| 4 | `logistics_orchestrator/adapters/ros2_adapters.py` | `ROS2DobotAdapter` (`/dobot/pick_place` Action 연결) |
-| 5 | `logistics_orchestrator/adapters/ros2_adapters.py` | `ROS2RailAdapter` (`/rail/transfer` Action 연결) |
+| 3 | `logistics_interfaces/` | Ubuntu ROS 2 워크스페이스에서 `colcon build --packages-select logistics_interfaces && source install/setup.bash` 실행 |
+| 4 | `logistics_orchestrator/adapters/ros2_adapters.py` | `logistics_interfaces` import 및 `ROS2VisionAdapter`, `ROS2DobotAdapter`, `ROS2RailAdapter` 주석 해제 |
 
 ---
 

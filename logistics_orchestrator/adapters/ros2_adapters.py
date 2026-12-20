@@ -50,11 +50,12 @@ except ImportError:  # Windows 또는 ROS 2 미설치 환경
 
 
 # =============================================================================
-# [TODO: TEAM_INTEGRATION] 팀 ROS 2 커스텀 메시지 패키지 확정 후 import 주석 해제
+# [TODO: TEAM_INTEGRATION] `logistics_interfaces` 빌드 후 아래 import 주석 해제
+# (`colcon build --packages-select logistics_interfaces && source install/setup.bash`)
 # =============================================================================
 # from geometry_msgs.msg import PoseStamped
-# from agentic_logistics_interfaces.srv import DetectObject
-# from agentic_logistics_interfaces.action import (
+# from logistics_interfaces.srv import DetectObject
+# from logistics_interfaces.action import (
 #     DobotPickPlace,
 #     RailTransfer,
 #     SoArmSort,

@@ -1,0 +1,12 @@
+# STEP 02: 서버 -> 비전 노드 (/vision/detect_object)
+# 공통 좌표 계약: 위치는 meter(m), 회전은 quaternion/rad, pose.header.frame_id 필수 명시
+
+# Request
+string target_color             # "RED", "BLUE", 또는 "ALL"
+---
+# Response
+bool detected                   # 목표 물체 검출 성공 여부
+string color_label              # 실제 검출된 색상 라벨 ("RED", "BLUE", "UNKNOWN")
+geometry_msgs/PoseStamped pose  # 카메라 기준 3D 좌표 (frame_id: camera_color_optical_frame)
+float32 confidence              # 검출 신뢰도 (0.0 ~ 1.0)
+string message                  # 상태 또는 실패 사유 메시지
