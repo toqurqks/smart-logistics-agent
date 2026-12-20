@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>agentic logistics — 중앙 관제 대시보드</title>
+  <style>
+    :root {
+      --bg: #0b1324;
+      --panel: #131f38;
+      --panel-soft: #1a2947;
+      --border: #26395f;
+      --text: #e8eef8;
+      --muted: #93a7c7;
+      --accent: #14b8a6;
+      --blue: #3b82f6;
+      --red: #ef4444;
+      --amber: #f59e0b;
+      --green: #10b981;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Pretendard", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 24px;
+      background: #0f192f;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      letter-spacing: -0.02em;
+    }
+    .brand p {
+      margin: 2px 0 0;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--panel-soft);
+      border: 1px solid var(--border);
+    }
+    .pill.ok { border-color: var(--green); color: #6ee7b7; }
+    .pill.err { border-color: var(--red); color: #fca5a5; }
+    .pill.warn { border-color: var(--amber); color: #fcd34d; }
+    .pill.run { border-color: var(--accent); color: #5eead4; }
+    .docs-link {
+      color: #93c5fd;
+      text-decoration: none;
+      font-size: 12px;
+      padding: 5px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .docs-link:hover { background: var(--panel-soft); }
+
+    main {
+      max-width: 1360px;
+      margin: 0 auto;
+      padding: 20px 24px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 15px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .sub {
+      font-size: 12px;
+      font-weight: 400;
+      color: var(--muted);
+    }
+
+    /* 6-step Pipeline */
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(7, minmax(110px, 1fr));
+      gap: 8px;
+      overflow-x: auto;
+    }
+    .step {
+      background: var(--panel-soft);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 8px;
+      text-align: center;
+      transition: all 0.2s ease;
+    }
+    .step .step-num {
+      font-size: 10px;
+      color: var(--muted);
+      font-weight: 700;
+      text-transform: uppercase;
+    }
+    .step .step-name {
+      margin-top: 4px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .step .step-code {
+      margin-top: 2px;
+      font-size: 10px;
+      color: var(--muted);
+      font-family: Consolas, monospace;
+    }
+    .step.active {
+      border-color: var(--accent);
+      background: rgba(20, 184, 166, 0.16);
+      box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.4);
+    }
+    .step.done {
+      border-color: var(--green);
+      background: rgba(16, 185, 129, 0.12);
+    }
+    .step.disabled {
+      opacity: 0.45;
+      border-style: dashed;
+    }
+    .status-banner {
+      margin-top: 12px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: #0d172c;
+      border: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 13px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1.05fr 0.95fr;
+      gap: 18px;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 18px;
+    }
+    @media (max-width: 960px) {
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+    }
+
+    /* Buttons */
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    button {
+      border: none;
+      border-radius: 10px;
+      padding: 11px 16px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #fff;
+      transition: transform 0.08s ease, opacity 0.15s ease;
+    }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-red { background: #dc2626; }
+    .btn-red:hover:not(:disabled) { background: #ef4444; }
+    .btn-blue { background: #2563eb; }
+    .btn-blue:hover:not(:disabled) { background: #3b82f6; }
+    .btn-teal { background: #0d9488; }
+    .btn-teal:hover:not(:disabled) { background: #14b8a6; }
+    .btn-danger { background: #991b1b; border: 1px solid #ef4444; }
+    .btn-danger:hover:not(:disabled) { background: #b91c1c; }
+    .btn-neutral { background: #334155; }
+    .btn-neutral:hover:not(:disabled) { background: #475569; }
+    .btn-sm { padding: 7px 12px; font-size: 12px; }
+
+    .control-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    label.inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text);
+    }
+    input[type="number"], select, textarea {
+      background: #0d172c;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-family: inherit;
+      font-size: 13px;
+    }
+    textarea {
+      width: 100%;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      resize: vertical;
+    }
+
+    /* Coordinates box */
+    .coord-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .coord-box {
+      background: #0d172c;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+    }
+    .coord-box h3 {
+      margin: 0 0 6px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .coord-val {
+      font-family: Consolas, monospace;
+      font-size: 13px;
+      color: #a7f3d0;
+      white-space: pre-line;
+    }
+
+    .mock-form {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    /* Logs & History */
+    .log-box {
+      background: #070d1a;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      height: 250px;
+      overflow-y: auto;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+    }
+    .log-line { margin-bottom: 4px; }
+    .log-ts { color: #64748b; margin-right: 6px; }
+    .log-stage { color: #93c5fd; margin-right: 6px; font-weight: 700; }
+    .lvl-INFO { color: #e2e8f0; }
+    .lvl-SUCCESS { color: #6ee7b7; }
+    .lvl-WARN { color: #fcd34d; }
+    .lvl-ERROR { color: #fca5a5; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    th, td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+    th { color: var(--muted); font-weight: 600; }
+    .adapter-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      padding: 10px 16px;
+      border-radius: 10px;
+      background: #1e293b;
+      border: 1px solid var(--accent);
+      color: #fff;
+      font-size: 13px;
+      display: none;
+      z-index: 100;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>agentic logistics — 중앙 관제 웹 서버</h1>
+      <p>Whisper+LLM JSON 입력 &amp; 웹 수동 제어 Fallback · Depth 카메라 → Dobot → 컨베이어 → SO-ARM → (선택) TurtleBot</p>
+    </div>
+    <div class="header-meta">
+      <span id="wsBadge" class="pill warn">WS 연결 중...</span>
+      <span id="stateBadge" class="pill">IDLE</span>
+      <a class="docs-link" href="/docs" target="_blank">API 문서 (Swagger) ↗</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- 1. 공정 상태 머신 파이프라인 -->
+    <section class="card">
+      <h2>
+        실시간 물류 공정 상태 머신 (FSM)
+        <span id="activeJobMeta" class="sub">현재 작업 없음</span>
+      </h2>
+      <div class="pipeline" id="pipeline">
+        <div class="step" data-stage="IDLE">
+          <div class="step-num">READY</div>
+          <div class="step-name">대기</div>
+          <div class="step-code">IDLE</div>
+        </div>
+        <div class="step" data-stage="DETECTING">
+          <div class="step-num">STEP 02</div>
+          <div class="step-name">Depth 감지·변환</div>
+          <div class="step-code">DETECTING</div>
+        </div>
+        <div class="step" data-stage="DOBOT_PICK_PLACE">
+          <div class="step-num">STEP 03</div>
+          <div class="step-name">Dobot 피킹·적재</div>
+          <div class="step-code">DOBOT_PICK_PLACE</div>
+        </div>
+        <div class="step" data-stage="RAIL_TRANSFER">
+          <div class="step-num">STEP 04</div>
+          <div class="step-name">컨베이어 이송</div>
+          <div class="step-code">RAIL_TRANSFER</div>
+        </div>
+        <div class="step" data-stage="SOARM_SORT">
+          <div class="step-num">STEP 05</div>
+          <div class="step-name">SO-ARM 분류</div>
+          <div class="step-code">SOARM_SORT</div>
+        </div>
+        <div class="step" data-stage="TURTLEBOT_DELIVERY">
+          <div class="step-num">STEP 06 (선택)</div>
+          <div class="step-name">TurtleBot 복귀</div>
+          <div class="step-code">TURTLEBOT_DELIVERY</div>
+        </div>
+        <div class="step" data-stage="COMPLETED">
+          <div class="step-num">DONE</div>
+          <div class="step-name">사이클 완료</div>
+          <div class="step-code">COMPLETED</div>
+        </div>
+      </div>
+
+      <div class="status-banner">
+        <div><strong>현재 메시지:</strong> <span id="currentMessage">대기 중</span></div>
+        <div id="adapterPills" class="adapter-pills"></div>
+      </div>
+    </section>
+
+    <!-- 2. 웹 수동 제어(Fallback) & 좌표 모니터 -->
+    <div class="grid-2">
+      <section class="card">
+        <h2>
+          웹 수동 제어 패널 (음성 입력 실패 시 Fallback)
+          <span class="sub">클릭 즉시 동일 파이프라인 실행</span>
+        </h2>
+        <div class="btn-row">
+          <button class="btn-red" onclick="triggerManual('RED')">🔴 빨간 블록 (상품 A) 시작</button>
+          <button class="btn-blue" onclick="triggerManual('BLUE')">🔵 파란 블록 (상품 B) 시작</button>
+          <button class="btn-teal" onclick="triggerManual('ALL')">🎯 전체 (ALL) 시작</button>
+        </div>
+
+        <div class="control-row">
+          <label class="inline">
+            반복 수량(사이클):
+            <input type="number" id="manualQty" value="1" min="1" max="10" style="width: 70px;" />
+          </label>
+          <div class="btn-row">
+            <button class="btn-danger btn-sm" onclick="abortWorkflow()">⛔ 비상 정지 (ABORT)</button>
+            <button class="btn-neutral btn-sm" onclick="resetWorkflow()">🔄 상태 초기화 (RESET)</button>
+          </div>
+        </div>
+
+        <div class="control-row">
+          <label class="inline" style="cursor: pointer;">
+            <input type="checkbox" id="turtlebotToggle" checked onchange="toggleTurtlebot(this.checked)" />
+            <span><strong>STEP 06 TurtleBot 운반 단계 활성화</strong> (끄면 SO-ARM 분류 완료 시 종료)</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>
+          좌표 변환 모니터 (Depth 카메라 → Dobot)
+          <span class="sub">core/calibration.py 변환 결과</span>
+        </h2>
+        <div class="coord-grid">
+          <div class="coord-box">
+            <h3>📷 Depth 카메라 원시 좌표 (m)</h3>
+            <div id="cameraPoseBox" class="coord-val">감지 데이터 없음</div>
+          </div>
+          <div class="coord-box">
+            <h3>🦾 Dobot 변환 목표 좌표</h3>
+            <div id="dobotPoseBox" class="coord-val">변환 데이터 없음</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 3. Whisper+LLM JSON 테스트기 & Mock 시뮬레이션 설정 -->
+    <div class="grid-3">
+      <section class="card">
+        <h2>
+          Whisper + LLM JSON 수신 테스트기
+          <span class="sub">POST /api/v1/workflow/llm-trigger</span>
+        </h2>
+        <textarea id="llmJsonInput" rows="7">{
+  "action": "start_workflow",
+  "target_color": "빨간 블록",
+  "quantity": 1,
+  "raw_text": "빨간 블록 분류해서 옮겨줘"
+}</textarea>
+        <div class="btn-row" style="margin-top: 10px;">
+          <button class="btn-teal btn-sm" onclick="sendLlmJson()">📨 LLM JSON 전송 테스트</button>
+          <button class="btn-neutral btn-sm" onclick="fillLlmSample('BLUE')">파란 블록 예시</button>
+          <button class="btn-neutral btn-sm" onclick="fillLlmSample('ABORT')">중단 명령 예시</button>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>
+          Mock 시뮬레이션 설정 (기기 미연결 테스트용)
+          <span class="sub">PATCH /api/v1/mock/config</span>
+        </h2>
+        <div class="mock-form">
+          <div class="field">
+            <label>단계별 지연 시간 (초)</label>
+            <input type="number" id="mockDelay" step="0.1" min="0.1" max="10" value="1.0" />
+          </div>
+          <div class="field" style="grid-column: span 2;">
+            <label>강제 실패 시뮬레이션 단계</label>
+            <select id="mockFailStage">
+              <option value="">없음 (정상 성공)</option>
+              <option value="DETECTING">DETECTING (물체 미감지)</option>
+              <option value="DOBOT_PICK_PLACE">DOBOT_PICK_PLACE (파지 실패)</option>
+              <option value="RAIL_TRANSFER">RAIL_TRANSFER (컨베이어 오류)</option>
+              <option value="SOARM_SORT">SOARM_SORT (SO-ARM 분류 실패)</option>
+              <option value="TURTLEBOT_DELIVERY">TURTLEBOT_DELIVERY (주행 실패)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>가상 카메라 X (m)</label>
+            <input type="number" id="mockCamX" step="0.01" value="0.05" />
+          </div>
+          <div class="field">
+            <label>가상 카메라 Y (m)</label>
+            <input type="number" id="mockCamY" step="0.01" value="-0.03" />
+          </div>
+          <div class="field">
+            <label>가상 카메라 Z (m)</label>
+            <input type="number" id="mockCamZ" step="0.01" value="0.45" />
+          </div>
+        </div>
+        <button class="btn-neutral btn-sm" onclick="saveMockConfig()">💾 Mock 설정 적용</button>
+      </section>
+    </div>
+
+    <!-- 4. 실시간 로그 & 작업 이력 -->
+    <div class="grid-2">
+      <section class="card">
+        <h2>
+          실시간 공정 로그
+          <button class="btn-neutral btn-sm" onclick="clearLogs()">화면 지우기</button>
+        </h2>
+        <div id="logBox" class="log-box"></div>
+      </section>
+
+      <section class="card">
+        <h2>
+          최근 사이클 완료 이력
+          <span class="sub">최대 20건</span>
+        </h2>
+        <div style="max-height: 250px; overflow-y: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Job ID</th>
+                <th>입력</th>
+                <th>대상</th>
+                <th>결과</th>
+                <th>소요</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody">
+              <tr><td colspan="5" style="color: var(--muted);">아직 완료된 작업이 없습니다.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const STAGE_ORDER = [
+      "IDLE",
+      "DETECTING",
+      "DOBOT_PICK_PLACE",
+      "RAIL_TRANSFER",
+      "SOARM_SORT",
+      "TURTLEBOT_DELIVERY",
+      "COMPLETED"
+    ];
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.borderColor = isError ? "#ef4444" : "#14b8a6";
+      el.style.display = "block";
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => { el.style.display = "none"; }, 3000);
+    }
+
+    function renderStatus(s) {
+      if (!s) return;
+      const badge = document.getElementById("stateBadge");
+      badge.textContent = s.state;
+      badge.className = "pill " + (
+        s.state === "COMPLETED" ? "ok" :
+        (s.state === "ERROR" || s.state === "ABORTED") ? "err" :
+        s.state === "IDLE" ? "" : "run"
+      );
+
+      document.getElementById("currentMessage").textContent = s.current_step_message || "";
+      document.getElementById("activeJobMeta").textContent = s.active_job_id
+        ? `Job: ${s.active_job_id} | 입력: ${s.active_source || "-"} | 색상: ${s.target_color || "-"}`
+        : "현재 작업 없음";
+
+      document.getElementById("turtlebotToggle").checked = Boolean(s.enable_turtlebot_step);
+
+      // Pipeline highlight
+      const curIdx = STAGE_ORDER.indexOf(s.state);
+      document.querySelectorAll("#pipeline .step").forEach((el) => {
+        const st = el.dataset.stage;
+        const idx = STAGE_ORDER.indexOf(st);
+        el.classList.remove("active", "done", "disabled");
+        if (st === "TURTLEBOT_DELIVERY" && !s.enable_turtlebot_step) {
+          el.classList.add("disabled");
+        }
+        if (st === s.state) {
+          el.classList.add("active");
+        } else if (curIdx > 0 && idx > 0 && idx < curIdx) {
+          if (!(st === "TURTLEBOT_DELIVERY" && !s.enable_turtlebot_step)) {
+            el.classList.add("done");
+          }
+        }
+      });
+
+      // Adapter mode pills
+      const pills = document.getElementById("adapterPills");
+      pills.innerHTML = "";
+      Object.entries(s.adapter_modes || {}).forEach(([dev, mode]) => {
+        const span = document.createElement("span");
+        span.className = "pill " + (mode === "ros2" ? "ok" : "");
+        span.textContent = `${dev}: ${mode.toUpperCase()}`;
+        pills.appendChild(span);
+      });
+
+      // Coordinates
+      const camBox = document.getElementById("cameraPoseBox");
+      if (s.camera_pose) {
+        const p = s.camera_pose;
+        camBox.textContent = `frame: ${p.frame_id}\nx: ${p.x} m\ny: ${p.y} m\nz: ${p.z} m`;
+      } else {
+        camBox.textContent = "감지 데이터 없음";
+      }
+
+      const dobBox = document.getElementById("dobotPoseBox");
+      if (s.dobot_pose) {
+        const p = s.dobot_pose;
+        const mm = s.dobot_pose_mm;
+        dobBox.textContent =
+          `frame: ${p.frame_id}\n` +
+          `m : (${p.x}, ${p.y}, ${p.z})\n` +
+          (mm ? `mm: (${mm.x_mm}, ${mm.y_mm}, ${mm.z_mm})` : "");
+      } else {
+        dobBox.textContent = "변환 데이터 없음";
+      }
+    }
+
+    function appendLog(log) {
+      const box = document.getElementById("logBox");
+      const div = document.createElement("div");
+      div.className = `log-line lvl-${log.level || "INFO"}`;
+      const ts = (log.timestamp || "").split("T")[1]?.slice(0, 8) || "";
+      div.innerHTML = `<span class="log-ts">[${ts}]</span><span class="log-stage">[${log.stage}]</span>`;
+      div.appendChild(document.createTextNode(log.message || ""));
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function renderHistory(items) {
+      const body = document.getElementById("historyBody");
+      if (!items || !items.length) {
+        body.innerHTML = '<tr><td colspan="5" style="color: var(--muted);">아직 완료된 작업이 없습니다.</td></tr>';
+        return;
+      }
+      body.innerHTML = items.map((r) => `
+        <tr>
+          <td style="font-family: Consolas, monospace;">${r.job_id}</td>
+          <td>${r.source === "llm" ? "🎤 LLM" : "🖱️ 웹"}</td>
+          <td>${r.target_color}</td>
+          <td><strong>${r.final_state}</strong></td>
+          <td>${r.duration_sec != null ? r.duration_sec + "s" : "-"}</td>
+        </tr>
+      `).join("");
+    }
+
+    function clearLogs() {
+      document.getElementById("logBox").innerHTML = "";
+    }
+
+    async function apiCall(url, method = "POST", body = null) {
+      const opts = { method, headers: { "Content-Type": "application/json" } };
+      if (body !== null) opts.body = JSON.stringify(body);
+      const res = await fetch(url, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data.detail || `요청 실패 (${res.status})`, true);
+        return null;
+      }
+      return data;
+    }
+
+    async function triggerManual(color) {
+      const qty = parseInt(document.getElementById("manualQty").value || "1", 10);
+      const s = await apiCall("/api/v1/workflow/manual-trigger", "POST", {
+        target_color: color,
+        quantity: qty
+      });
+      if (!s) return;
+      renderStatus(s);
+      showToast(`수동 실행 요청 완료 (${color}, ${qty}회)`);
+    }
+
+    async function abortWorkflow() {
+      const s = await apiCall("/api/v1/workflow/abort", "POST");
+      if (!s) return;
+      renderStatus(s);
+      showToast("비상 정지를 전송했습니다.", true);
+    }
+
+    async function resetWorkflow() {
+      const s = await apiCall("/api/v1/workflow/reset", "POST");
+      if (!s) return;
+      renderStatus(s);
+      showToast("시스템을 IDLE 상태로 초기화했습니다.");
+    }
+
+    async function toggleTurtlebot(enabled) {
+      const s = await apiCall("/api/v1/config", "PATCH", { enable_turtlebot_step: enabled });
+      if (!s) return;
+      renderStatus(s);
+      showToast(`TurtleBot 단계: ${enabled ? "ON" : "OFF"}`);
+    }
+
+    function fillLlmSample(type) {
+      const el = document.getElementById("llmJsonInput");
+      if (type === "BLUE") {
+        el.value = JSON.stringify({
+          action: "start_workflow",
+          target_color: "상품B",
+          quantity: 1,
+          raw_text: "파란색 상품 B 옮겨줘"
+        }, null, 2);
+      } else if (type === "ABORT") {
+        el.value = JSON.stringify({
+          action: "abort",
+          target_color: "ALL",
+          raw_text: "당장 멈춰"
+        }, null, 2);
+      }
+    }
+
+    async function sendLlmJson() {
+      let parsed;
+      try {
+        parsed = JSON.parse(document.getElementById("llmJsonInput").value);
+      } catch (e) {
+        showToast("JSON 형식이 올바르지 않습니다: " + e.message, true);
+        return;
+      }
+      const s = await apiCall("/api/v1/workflow/llm-trigger", "POST", parsed);
+      if (!s) return;
+      renderStatus(s);
+      showToast("LLM JSON 요청을 서버로 전송했습니다.");
+    }
+
+    async function loadMockConfig() {
+      const cfg = await apiCall("/api/v1/mock/config", "GET");
+      if (!cfg) return;
+      document.getElementById("mockDelay").value = cfg.step_delay_sec;
+      document.getElementById("mockFailStage").value = cfg.fail_stage || "";
+      document.getElementById("mockCamX").value = cfg.override_camera_x;
+      document.getElementById("mockCamY").value = cfg.override_camera_y;
+      document.getElementById("mockCamZ").value = cfg.override_camera_z;
+    }
+
+    async function saveMockConfig() {
+      const failVal = document.getElementById("mockFailStage").value;
+      const res = await apiCall("/api/v1/mock/config", "PATCH", {
+        step_delay_sec: parseFloat(document.getElementById("mockDelay").value || "1.0"),
+        fail_stage: failVal || null,
+        override_camera_x: parseFloat(document.getElementById("mockCamX").value || "0.05"),
+        override_camera_y: parseFloat(document.getElementById("mockCamY").value || "-0.03"),
+        override_camera_z: parseFloat(document.getElementById("mockCamZ").value || "0.45")
+      });
+      if (!res) return;
+      showToast("Mock 시뮬레이션 설정이 적용되었습니다.");
+    }
+
+    function connectWs() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      const ws = new WebSocket(`${proto}://${location.host}/ws/status`);
+      const wsBadge = document.getElementById("wsBadge");
+
+      ws.onopen = () => {
+        wsBadge.textContent = "WS 실시간 연결됨";
+        wsBadge.className = "pill ok";
+      };
+      ws.onmessage = (ev) => {
+        const data = JSON.parse(ev.data);
+        if (data.type === "snapshot") {
+          renderStatus(data.status);
+          clearLogs();
+          (data.logs || []).forEach(appendLog);
+          renderHistory(data.history || []);
+        } else if (data.type === "log") {
+          renderStatus(data.status);
+          appendLog(data.log);
+        } else if (data.type === "history_update") {
+          renderStatus(data.status);
+          renderHistory(data.history || []);
+        }
+      };
+      ws.onclose = () => {
+        wsBadge.textContent = "WS 재연결 중...";
+        wsBadge.className = "pill warn";
+        setTimeout(connectWs, 2000);
+      };
+    }
+
+    loadMockConfig();
+    connectWs();
+  </script>
+</body>
+</html>
