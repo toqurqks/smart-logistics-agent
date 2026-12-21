@@ -13,17 +13,39 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+import asyncio
 
+from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response, StreamingResponse
+
+from core.calibration import (
+    WorkspaceRangeError,
+    calibration_manager,
+    plan_dobot_pick_place_waypoints,
+)
 from core.state_machine import FactoryCoordinator, WorkflowConflictError
 from models.schemas import (
+    CalibrationSolveRequest,
+    CalibrationStatusResponse,
+    CalibrationTuningUpdate,
     ConfigUpdateRequest,
     CoordinatorStatus,
+    DobotExecutePickRequest,
+    DobotExecutePickResponse,
+    DobotPickPlanRequest,
+    DobotPickPlanResponse,
+    DobotPoseResponse,
+    DobotSuctionRequest,
+    DobotWaypoint,
     LLMWorkflowPayload,
     ManualTriggerRequest,
     MockSimulationConfig,
+    Pose3D,
     TargetColor,
     TriggerSource,
+    VisionInspectionResponse,
+    VisionRuntimeConfig,
+    VisionRuntimeConfigUpdate,
     WorkflowRequest,
     generate_job_id,
 )
@@ -213,6 +235,416 @@ async def update_mock_config(body: MockSimulationConfig, request: Request) -> Mo
         ),
     )
     return body
+
+
+# =============================================================================
+# 4-B. 실시간 비전 탐지 물체 조회 / 카메라 스냅샷 & MJPEG 스트림
+# =============================================================================
+@router.get(
+    "/api/v1/vision/detections",
+    response_model=VisionInspectionResponse,
+    summary="현재 카메라 시야 내 탐지된 물체 목록 및 3D 좌표 조회",
+)
+async def get_vision_detections(
+    request: Request,
+    target_color: TargetColor = Query(TargetColor.ALL, description="필터할 색상 (ALL, RED, BLUE)"),
+    refresh: bool = Query(True, description="True이면 최신 프레임을 캡처해 즉시 탐지"),
+) -> VisionInspectionResponse:
+    vision = request.app.state.adapters.vision
+    return await vision.inspect_scene(target_color=target_color, refresh=refresh)
+
+
+@router.get(
+    "/api/v1/vision/snapshot.jpg",
+    summary="탐지 바운딩 박스/3D 좌표가 표시된 최신 카메라 스냅샷(JPEG)",
+)
+async def get_vision_snapshot(
+    request: Request,
+    target_color: TargetColor = Query(TargetColor.ALL),
+    refresh: bool = Query(True),
+    show_depth: bool | None = Query(None),
+) -> Response:
+    vision = request.app.state.adapters.vision
+    jpeg = await vision.get_snapshot_jpeg(
+        target_color=target_color,
+        refresh=refresh,
+        show_depth=show_depth,
+    )
+    if jpeg is None:
+        raise HTTPException(status_code=503, detail="카메라 스냅샷을 생성할 수 없습니다.")
+    return Response(
+        content=jpeg,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+    )
+
+
+@router.get(
+    "/api/v1/vision/stream",
+    summary="탐지 오버레이 실시간 MJPEG 비디오 스트림",
+)
+async def stream_vision_mjpeg(
+    request: Request,
+    target_color: TargetColor = Query(TargetColor.ALL),
+    show_depth: bool | None = Query(None),
+    fps: float = Query(6.0, ge=1.0, le=20.0),
+) -> StreamingResponse:
+    vision = request.app.state.adapters.vision
+    interval = 1.0 / fps
+
+    async def _frame_generator():
+        while True:
+            if await request.is_disconnected():
+                break
+            jpeg = await vision.get_snapshot_jpeg(
+                target_color=target_color,
+                refresh=True,
+                show_depth=show_depth,
+            )
+            if jpeg is not None:
+                yield (
+                    b"--frame\r\n"
+                    b"Content-Type: image/jpeg\r\n"
+                    + f"Content-Length: {len(jpeg)}\r\n\r\n".encode("ascii")
+                    + jpeg
+                    + b"\r\n"
+                )
+            await asyncio.sleep(interval)
+
+    return StreamingResponse(
+        _frame_generator(),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.get(
+    "/api/v1/vision/config",
+    response_model=VisionRuntimeConfig,
+    summary="비전 검출 설정 조회 (검출 모드, ROI, Depth 표시)",
+)
+async def get_vision_config(request: Request) -> VisionRuntimeConfig:
+    return request.app.state.adapters.vision.get_vision_config()
+
+
+@router.patch(
+    "/api/v1/vision/config",
+    response_model=VisionRuntimeConfig,
+    summary="비전 검출 설정 실시간 변경 (검출 모드, ROI, Depth 표시)",
+)
+async def update_vision_config(
+    body: VisionRuntimeConfigUpdate,
+    request: Request,
+) -> VisionRuntimeConfig:
+    vision = request.app.state.adapters.vision
+    try:
+        updated = vision.update_vision_config(body)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    coordinator = _get_coordinator(request)
+    await coordinator._emit_log(
+        "INFO",
+        "VISION",
+        f"비전 설정 변경 — 모드: {updated.detector_mode}, ROI: {updated.roi_xyxy or '전체'}, Depth표시: {updated.show_depth}",
+    )
+    return updated
+
+
+# =============================================================================
+# 4-C. Hand-Eye 캘리브레이션 & Dobot MoveJ / MoveL 픽킹 좌표 계획 API
+# =============================================================================
+@router.get(
+    "/api/v1/calibration",
+    response_model=CalibrationStatusResponse,
+    summary="현재 Hand-Eye 4x4 변환 행렬, 미세 오프셋 및 안전 영역 조회",
+)
+async def get_calibration_status() -> CalibrationStatusResponse:
+    return CalibrationStatusResponse(**calibration_manager.get_status_dict())
+
+
+@router.post(
+    "/api/v1/calibration/solve",
+    response_model=CalibrationStatusResponse,
+    summary="기준점(카메라 m <-> Dobot mm)으로 4x4 변환 행렬 계산 및 즉시 적용",
+)
+async def solve_calibration(body: CalibrationSolveRequest, request: Request) -> CalibrationStatusResponse:
+    try:
+        status = calibration_manager.solve_and_apply(
+            [p.model_dump() for p in body.points],
+            persist=body.persist,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    coordinator = _get_coordinator(request)
+    await coordinator._emit_log(
+        "SUCCESS",
+        "CALIBRATION",
+        (
+            f"Hand-Eye 캘리브레이션 완료 ({len(body.points)}점) — "
+            f"RMSE: {status['rmse_mm']}mm, 최대 오차: {status['max_error_mm']}mm, "
+            f"det(R): {status['det_rotation']}"
+        ),
+    )
+    return CalibrationStatusResponse(**status)
+
+
+@router.patch(
+    "/api/v1/calibration/tuning",
+    response_model=CalibrationStatusResponse,
+    summary="미세 오프셋(dx,dy,dz mm), 접근 높이, 허공 테스트 오프셋, 작업 영역 실시간 튜닝",
+)
+async def update_calibration_tuning(
+    body: CalibrationTuningUpdate,
+    request: Request,
+) -> CalibrationStatusResponse:
+    try:
+        status = calibration_manager.update_tuning(
+            fine_offset_mm=body.fine_offset_mm,
+            approach_height_mm=body.approach_height_mm,
+            hover_test_offset_mm=body.hover_test_offset_mm,
+            workspace_limits_mm=body.workspace_limits_mm,
+            persist=body.persist,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    coordinator = _get_coordinator(request)
+    await coordinator._emit_log(
+        "INFO",
+        "CALIBRATION",
+        (
+            f"Dobot 좌표 보정 갱신 — FINE_OFFSET: {status['fine_offset_mm']}mm, "
+            f"접근높이: +{status['approach_height_mm']}mm, "
+            f"허공테스트: +{status['hover_test_offset_mm']}mm"
+        ),
+    )
+    return CalibrationStatusResponse(**status)
+
+
+@router.post(
+    "/api/v1/calibration/reset",
+    response_model=CalibrationStatusResponse,
+    summary="캘리브레이션 행렬/보정값을 초기 기본값으로 리셋",
+)
+async def reset_calibration(request: Request) -> CalibrationStatusResponse:
+    status = calibration_manager.reset_to_default(persist=True)
+    coordinator = _get_coordinator(request)
+    await coordinator._emit_log("WARN", "CALIBRATION", "캘리브레이션 행렬을 초기 더미 기본값으로 초기화했습니다.")
+    return CalibrationStatusResponse(**status)
+
+
+@router.post(
+    "/api/v1/dobot/plan-pick",
+    response_model=DobotPickPlanResponse,
+    summary="지시된 블록 탐지 -> 카메라-Dobot 3D 좌표 변환 -> MoveJ/MoveL 픽킹 경로 생성",
+)
+async def plan_dobot_pick(body: DobotPickPlanRequest, request: Request) -> DobotPickPlanResponse:
+    coordinator = _get_coordinator(request)
+    vision = request.app.state.adapters.vision
+
+    cam_pose = body.camera_pose
+    color_label = body.target_color.value
+    detect_msg = "직접 입력된 카메라 좌표 사용"
+
+    if cam_pose is None:
+        if body.use_stable_detection:
+            det_res = await vision.detect_object(body.target_color)
+            if not det_res.detected or det_res.pose is None:
+                return DobotPickPlanResponse(
+                    detected=False,
+                    color_label="UNKNOWN",
+                    is_calibrated=calibration_manager.is_calibrated,
+                    in_workspace=False,
+                    safe_to_execute=False,
+                    warnings=[det_res.message or f"목표 물체({body.target_color.value})를 찾지 못했습니다."],
+                    waypoints=[],
+                    message=det_res.message or "목표 물체 미감지",
+                )
+            cam_pose = det_res.pose
+            color_label = det_res.color_label
+            detect_msg = det_res.message
+        else:
+            scene = await vision.inspect_scene(target_color=body.target_color, refresh=True)
+            if not scene.objects:
+                return DobotPickPlanResponse(
+                    detected=False,
+                    color_label="UNKNOWN",
+                    is_calibrated=calibration_manager.is_calibrated,
+                    in_workspace=False,
+                    safe_to_execute=False,
+                    warnings=[scene.message or f"목표 물체({body.target_color.value})를 찾지 못했습니다."],
+                    waypoints=[],
+                    message=scene.message or "목표 물체 미감지",
+                )
+            cam_pose = scene.objects[0].camera_pose
+            color_label = scene.objects[0].color_label
+            detect_msg = scene.message
+
+    place_pose = Pose3D(**coordinator.cfg.rail_drop_pose_m, frame_id="dobot_base_frame")
+    try:
+        plan = plan_dobot_pick_place_waypoints(
+            cam_pose,
+            place_pose_m=place_pose,
+            approach_height_mm=body.approach_height_mm,
+            hover_test_offset_mm=body.hover_test_offset_mm,
+            include_place_sequence=body.include_place_sequence,
+        )
+    except WorkspaceRangeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    mm = plan["dobot_pick_pose_mm"]
+    await coordinator._emit_log(
+        "INFO",
+        "DOBOT_PLAN",
+        (
+            f"[{color_label}] MoveJ/MoveL 픽킹 경로 계산 완료 — "
+            f"카메라({cam_pose.x:+.4f}, {cam_pose.y:+.4f}, {cam_pose.z:.4f})m -> "
+            f"Dobot({mm['x_mm']}, {mm['y_mm']}, {mm['z_mm']})mm "
+            f"[안전영역: {'OK' if plan['in_workspace'] else '초과'}]"
+        ),
+    )
+
+    return DobotPickPlanResponse(
+        detected=True,
+        color_label=color_label,
+        is_calibrated=plan["is_calibrated"],
+        in_workspace=plan["in_workspace"],
+        safe_to_execute=plan["safe_to_execute"],
+        camera_pose=plan["camera_pose"],
+        dobot_pick_pose_m=plan["dobot_pick_pose_m"],
+        dobot_pick_pose_mm=plan["dobot_pick_pose_mm"],
+        approach_height_mm=plan["approach_height_mm"],
+        hover_test_offset_mm=plan["hover_test_offset_mm"],
+        warnings=plan["warnings"],
+        waypoints=[DobotWaypoint(**w) for w in plan["waypoints"]],
+        message=detect_msg,
+    )
+
+
+@router.get(
+    "/api/v1/dobot/pose",
+    response_model=DobotPoseResponse,
+    summary="Dobot Magician 현재 실시간 좌표(GetPose: X, Y, Z, R mm/deg) 읽기",
+)
+async def get_dobot_pose(request: Request) -> DobotPoseResponse:
+    dobot = request.app.state.adapters.dobot
+    try:
+        data = await dobot.get_current_pose()
+        return DobotPoseResponse(**data, message="Dobot 현재 좌표 조회 성공")
+    except Exception as exc:
+        return DobotPoseResponse(
+            connected=False,
+            mode=dobot.mode,
+            message=f"Dobot 좌표 조회 실패: {exc}",
+        )
+
+
+@router.post(
+    "/api/v1/dobot/home",
+    summary="Dobot Magician 홈(원점 복귀) 실행",
+)
+async def home_dobot(request: Request) -> dict:
+    coordinator = _get_coordinator(request)
+    dobot = request.app.state.adapters.dobot
+    try:
+        await coordinator._emit_log("INFO", "DOBOT", "Dobot Magician 홈(원점 복귀) 실행 중...")
+        res = await dobot.home()
+        await coordinator._emit_log("SUCCESS", "DOBOT", "Dobot Magician 홈 복귀 완료")
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Dobot 홈 복귀 실패: {exc}") from exc
+
+
+@router.post(
+    "/api/v1/dobot/suction",
+    summary="Dobot Magician 흡착컵/그리퍼 수동 ON/OFF",
+)
+async def control_dobot_suction(body: DobotSuctionRequest, request: Request) -> dict:
+    coordinator = _get_coordinator(request)
+    dobot = request.app.state.adapters.dobot
+    try:
+        res = await dobot.set_suction(body.active)
+        await coordinator._emit_log("INFO", "DOBOT", f"Dobot 엔드이펙터 수동 제어: {'ON' if body.active else 'OFF'}")
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Dobot 흡착 제어 실패: {exc}") from exc
+
+
+@router.post(
+    "/api/v1/dobot/execute-pick",
+    response_model=DobotExecutePickResponse,
+    summary="지시된 블록 탐지 -> 좌표 변환 -> Dobot Magician 실제 MoveJ/MoveL 이동 실행",
+)
+async def execute_dobot_pick(body: DobotExecutePickRequest, request: Request) -> DobotExecutePickResponse:
+    mode = body.execution_mode.strip().lower()
+    if mode not in {"hover_only", "pick_only", "pick_and_place"}:
+        raise HTTPException(
+            status_code=422,
+            detail="execution_mode는 hover_only, pick_only, pick_and_place 중 하나여야 합니다.",
+        )
+
+    plan_req = DobotPickPlanRequest(
+        target_color=body.target_color,
+        hover_test_offset_mm=body.hover_test_offset_mm,
+        include_place_sequence=(mode == "pick_and_place"),
+        use_stable_detection=body.use_stable_detection,
+    )
+    plan_res = await plan_dobot_pick(plan_req, request)
+
+    if not plan_res.detected:
+        return DobotExecutePickResponse(
+            success=False,
+            execution_mode=mode,
+            plan=plan_res,
+            executed_steps=0,
+            message=plan_res.message,
+        )
+
+    if not plan_res.in_workspace:
+        raise HTTPException(
+            status_code=400,
+            detail="변환된 Dobot 좌표가 안전 작업 영역을 벗어나 실행을 차단했습니다: " + "; ".join(plan_res.warnings),
+        )
+    if not plan_res.is_calibrated and not body.allow_uncalibrated:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "아직 Hand-Eye 캘리브레이션이 완료되지 않아 안전상 실기기 이동을 차단했습니다. "
+                "먼저 4~6점 캘리브레이션을 완료하세요."
+            ),
+        )
+
+    all_wps = [w.model_dump() for w in plan_res.waypoints]
+    if mode == "hover_only":
+        # 위치 검증용: APPROACH_PICK(MoveJ) -> DESCEND_PICK(MoveL)만 수행 (흡착 OFF)
+        exec_wps = [w for w in all_wps if w["name"] in {"APPROACH_PICK", "DESCEND_PICK"}]
+    elif mode == "pick_only":
+        exec_wps = [w for w in all_wps if w["name"] in {"APPROACH_PICK", "DESCEND_PICK", "GRASP_ON", "RETRACT_PICK"}]
+    else:
+        exec_wps = all_wps
+
+    coordinator = _get_coordinator(request)
+    dobot = request.app.state.adapters.dobot
+    await coordinator._emit_log(
+        "INFO",
+        "DOBOT",
+        f"[{plan_res.color_label}] Dobot MoveJ/MoveL 이동 시작 (모드: {mode}, {len(exec_wps)}단계)...",
+    )
+    step_res = await dobot.execute_waypoints(
+        exec_wps,
+        on_feedback=lambda m: coordinator._emit_log("INFO", "DOBOT", m),
+    )
+    level = "SUCCESS" if step_res.success else "ERROR"
+    await coordinator._emit_log(level, "DOBOT", step_res.message)
+
+    return DobotExecutePickResponse(
+        success=step_res.success,
+        execution_mode=mode,
+        plan=plan_res,
+        executed_steps=len(exec_wps) if step_res.success else 0,
+        message=step_res.message,
+    )
 
 
 # =============================================================================

@@ -3,789 +3,695 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>agentic logistics — 중앙 관제 대시보드</title>
-  <style>
-    :root {
-      --bg: #0b1324;
-      --panel: #131f38;
-      --panel-soft: #1a2947;
-      --border: #26395f;
-      --text: #e8eef8;
-      --muted: #93a7c7;
-      --accent: #14b8a6;
-      --blue: #3b82f6;
-      --red: #ef4444;
-      --amber: #f59e0b;
-      --green: #10b981;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: "Pretendard", "Malgun Gothic", -apple-system, BlinkMacSystemFont, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.5;
-    }
-    header {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 16px 24px;
-      background: #0f192f;
-      border-bottom: 1px solid var(--border);
-    }
-    .brand h1 {
-      margin: 0;
-      font-size: 20px;
-      letter-spacing: -0.02em;
-    }
-    .brand p {
-      margin: 2px 0 0;
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .header-meta {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 5px 11px;
-      border-radius: 999px;
-      font-size: 12px;
-      font-weight: 600;
-      background: var(--panel-soft);
-      border: 1px solid var(--border);
-    }
-    .pill.ok { border-color: var(--green); color: #6ee7b7; }
-    .pill.err { border-color: var(--red); color: #fca5a5; }
-    .pill.warn { border-color: var(--amber); color: #fcd34d; }
-    .pill.run { border-color: var(--accent); color: #5eead4; }
-    .docs-link {
-      color: #93c5fd;
-      text-decoration: none;
-      font-size: 12px;
-      padding: 5px 10px;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-    }
-    .docs-link:hover { background: var(--panel-soft); }
-
-    main {
-      max-width: 1360px;
-      margin: 0 auto;
-      padding: 20px 24px 36px;
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-    }
-
-    .card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 18px;
-    }
-    .card h2 {
-      margin: 0 0 12px;
-      font-size: 15px;
-      font-weight: 700;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .sub {
-      font-size: 12px;
-      font-weight: 400;
-      color: var(--muted);
-    }
-
-    /* 6-step Pipeline */
-    .pipeline {
-      display: grid;
-      grid-template-columns: repeat(7, minmax(110px, 1fr));
-      gap: 8px;
-      overflow-x: auto;
-    }
-    .step {
-      background: var(--panel-soft);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 10px 8px;
-      text-align: center;
-      transition: all 0.2s ease;
-    }
-    .step .step-num {
-      font-size: 10px;
-      color: var(--muted);
-      font-weight: 700;
-      text-transform: uppercase;
-    }
-    .step .step-name {
-      margin-top: 4px;
-      font-size: 13px;
-      font-weight: 700;
-    }
-    .step .step-code {
-      margin-top: 2px;
-      font-size: 10px;
-      color: var(--muted);
-      font-family: Consolas, monospace;
-    }
-    .step.active {
-      border-color: var(--accent);
-      background: rgba(20, 184, 166, 0.16);
-      box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.4);
-    }
-    .step.done {
-      border-color: var(--green);
-      background: rgba(16, 185, 129, 0.12);
-    }
-    .step.disabled {
-      opacity: 0.45;
-      border-style: dashed;
-    }
-    .status-banner {
-      margin-top: 12px;
-      padding: 10px 14px;
-      border-radius: 10px;
-      background: #0d172c;
-      border: 1px solid var(--border);
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      gap: 8px;
-      font-size: 13px;
-    }
-
-    .grid-2 {
-      display: grid;
-      grid-template-columns: 1.05fr 0.95fr;
-      gap: 18px;
-    }
-    .grid-3 {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 18px;
-    }
-    @media (max-width: 960px) {
-      .grid-2, .grid-3 { grid-template-columns: 1fr; }
-    }
-
-    /* Buttons */
-    .btn-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-    }
-    button {
-      border: none;
-      border-radius: 10px;
-      padding: 11px 16px;
-      font-size: 14px;
-      font-weight: 700;
-      cursor: pointer;
-      color: #fff;
-      transition: transform 0.08s ease, opacity 0.15s ease;
-    }
-    button:active { transform: scale(0.98); }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    .btn-red { background: #dc2626; }
-    .btn-red:hover:not(:disabled) { background: #ef4444; }
-    .btn-blue { background: #2563eb; }
-    .btn-blue:hover:not(:disabled) { background: #3b82f6; }
-    .btn-teal { background: #0d9488; }
-    .btn-teal:hover:not(:disabled) { background: #14b8a6; }
-    .btn-danger { background: #991b1b; border: 1px solid #ef4444; }
-    .btn-danger:hover:not(:disabled) { background: #b91c1c; }
-    .btn-neutral { background: #334155; }
-    .btn-neutral:hover:not(:disabled) { background: #475569; }
-    .btn-sm { padding: 7px 12px; font-size: 12px; }
-
-    .control-row {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      margin-top: 14px;
-      padding-top: 12px;
-      border-top: 1px solid var(--border);
-    }
-    label.inline {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 13px;
-      color: var(--text);
-    }
-    input[type="number"], select, textarea {
-      background: #0d172c;
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 7px 10px;
-      font-family: inherit;
-      font-size: 13px;
-    }
-    textarea {
-      width: 100%;
-      font-family: Consolas, monospace;
-      font-size: 12px;
-      resize: vertical;
-    }
-
-    /* Coordinates box */
-    .coord-grid {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-    }
-    .coord-box {
-      background: #0d172c;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px;
-    }
-    .coord-box h3 {
-      margin: 0 0 6px;
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .coord-val {
-      font-family: Consolas, monospace;
-      font-size: 13px;
-      color: #a7f3d0;
-      white-space: pre-line;
-    }
-
-    .mock-form {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 10px;
-      margin-bottom: 10px;
-    }
-    .field {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    /* Logs & History */
-    .log-box {
-      background: #070d1a;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px;
-      height: 250px;
-      overflow-y: auto;
-      font-family: Consolas, monospace;
-      font-size: 12px;
-    }
-    .log-line { margin-bottom: 4px; }
-    .log-ts { color: #64748b; margin-right: 6px; }
-    .log-stage { color: #93c5fd; margin-right: 6px; font-weight: 700; }
-    .lvl-INFO { color: #e2e8f0; }
-    .lvl-SUCCESS { color: #6ee7b7; }
-    .lvl-WARN { color: #fcd34d; }
-    .lvl-ERROR { color: #fca5a5; }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 12px;
-    }
-    th, td {
-      padding: 8px 10px;
-      border-bottom: 1px solid var(--border);
-      text-align: left;
-    }
-    th { color: var(--muted); font-weight: 600; }
-    .adapter-pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .toast {
-      position: fixed;
-      bottom: 20px;
-      right: 20px;
-      padding: 10px 16px;
-      border-radius: 10px;
-      background: #1e293b;
-      border: 1px solid var(--accent);
-      color: #fff;
-      font-size: 13px;
-      display: none;
-      z-index: 100;
-    }
-  </style>
+  <title>agentic logistics — 스마트 물류 관제</title>
+  <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <h1>agentic logistics — 중앙 관제 웹 서버</h1>
-      <p>Whisper+LLM JSON 입력 &amp; 웹 수동 제어 Fallback · Depth 카메라 → Dobot → 컨베이어 → SO-ARM → (선택) TurtleBot</p>
+  <!-- Single Clean Top Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+            <path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>
+          </svg>
+        </div>
+        <span class="brand-name">agentic logistics</span>
+      </div>
+
+      <nav class="nav-tabs" role="tablist">
+        <button class="nav-tab active" data-tab="ops" onclick="switchTab('ops')">관제</button>
+        <button class="nav-tab" data-tab="dobot" onclick="switchTab('dobot')">로봇 · 보정</button>
+        <button class="nav-tab" data-tab="sim" onclick="switchTab('sim')">테스트 · 설정</button>
+        <button class="nav-tab" data-tab="arch" onclick="switchTab('arch')">시스템 구조</button>
+      </nav>
     </div>
-    <div class="header-meta">
-      <span id="wsBadge" class="pill warn">WS 연결 중...</span>
-      <span id="stateBadge" class="pill">IDLE</span>
-      <a class="docs-link" href="/docs" target="_blank">API 문서 (Swagger) ↗</a>
+
+    <div class="topbar-right">
+      <span id="wsBadge" class="pill warn"><span class="dot"></span>연결 중</span>
+      <span id="stateBadge" class="pill"><span class="dot"></span>IDLE</span>
+      <button class="btn-ghost btn-sm" onclick="resetWorkflow()">초기화</button>
+      <button class="btn-estop" onclick="abortWorkflow()">비상 정지</button>
     </div>
   </header>
 
   <main>
-    <!-- 1. 공정 상태 머신 파이프라인 -->
-    <section class="card">
-      <h2>
-        실시간 물류 공정 상태 머신 (FSM)
-        <span id="activeJobMeta" class="sub">현재 작업 없음</span>
-      </h2>
-      <div class="pipeline" id="pipeline">
+    <!-- Compact Process Stepper -->
+    <section class="stepper-bar" aria-label="공정 진행 상태">
+      <div class="stepper-track" id="pipeline">
         <div class="step" data-stage="IDLE">
-          <div class="step-num">READY</div>
-          <div class="step-name">대기</div>
-          <div class="step-code">IDLE</div>
+          <span class="step-badge">0</span>
+          <span class="step-name">대기</span>
         </div>
         <div class="step" data-stage="DETECTING">
-          <div class="step-num">STEP 02</div>
-          <div class="step-name">Depth 감지·변환</div>
-          <div class="step-code">DETECTING</div>
+          <span class="step-badge">1</span>
+          <span class="step-name">비전 감지</span>
         </div>
         <div class="step" data-stage="DOBOT_PICK_PLACE">
-          <div class="step-num">STEP 03</div>
-          <div class="step-name">Dobot 피킹·적재</div>
-          <div class="step-code">DOBOT_PICK_PLACE</div>
+          <span class="step-badge">2</span>
+          <span class="step-name">Dobot</span>
         </div>
         <div class="step" data-stage="RAIL_TRANSFER">
-          <div class="step-num">STEP 04</div>
-          <div class="step-name">컨베이어 이송</div>
-          <div class="step-code">RAIL_TRANSFER</div>
+          <span class="step-badge">3</span>
+          <span class="step-name">컨베이어</span>
         </div>
         <div class="step" data-stage="SOARM_SORT">
-          <div class="step-num">STEP 05</div>
-          <div class="step-name">SO-ARM 분류</div>
-          <div class="step-code">SOARM_SORT</div>
+          <span class="step-badge">4</span>
+          <span class="step-name">SO-ARM</span>
         </div>
         <div class="step" data-stage="TURTLEBOT_DELIVERY">
-          <div class="step-num">STEP 06 (선택)</div>
-          <div class="step-name">TurtleBot 복귀</div>
-          <div class="step-code">TURTLEBOT_DELIVERY</div>
+          <span class="step-badge">5</span>
+          <span class="step-name">TurtleBot</span>
         </div>
         <div class="step" data-stage="COMPLETED">
-          <div class="step-num">DONE</div>
-          <div class="step-name">사이클 완료</div>
-          <div class="step-code">COMPLETED</div>
+          <span class="step-badge">✓</span>
+          <span class="step-name">완료</span>
         </div>
       </div>
 
-      <div class="status-banner">
-        <div><strong>현재 메시지:</strong> <span id="currentMessage">대기 중</span></div>
-        <div id="adapterPills" class="adapter-pills"></div>
+      <div class="stepper-meta">
+        <span id="currentMessage">대기 중</span>
+        <span id="activeJobMeta" class="sub">작업 없음</span>
       </div>
     </section>
 
-    <!-- 2. 웹 수동 제어(Fallback) & 좌표 모니터 -->
-    <div class="grid-2">
-      <section class="card">
-        <h2>
-          웹 수동 제어 패널 (음성 입력 실패 시 Fallback)
-          <span class="sub">클릭 즉시 동일 파이프라인 실행</span>
-        </h2>
-        <div class="btn-row">
-          <button class="btn-red" onclick="triggerManual('RED')">🔴 빨간 블록 (상품 A) 시작</button>
-          <button class="btn-blue" onclick="triggerManual('BLUE')">🔵 파란 블록 (상품 B) 시작</button>
-          <button class="btn-teal" onclick="triggerManual('ALL')">🎯 전체 (ALL) 시작</button>
-        </div>
-
-        <div class="control-row">
-          <label class="inline">
-            반복 수량(사이클):
-            <input type="number" id="manualQty" value="1" min="1" max="10" style="width: 70px;" />
-          </label>
-          <div class="btn-row">
-            <button class="btn-danger btn-sm" onclick="abortWorkflow()">⛔ 비상 정지 (ABORT)</button>
-            <button class="btn-neutral btn-sm" onclick="resetWorkflow()">🔄 상태 초기화 (RESET)</button>
+    <!-- ===================================================================
+         TAB 1: 관제 (Clean 2-Column Operations View)
+         =================================================================== -->
+    <div id="tab-ops" class="tab-panel active">
+      <div class="ops-layout">
+        <!-- Left: Live Camera & Detected Objects -->
+        <section class="card">
+          <div class="card-head">
+            <div>
+              <h2 class="card-title">실시간 카메라 · 탐지 물체</h2>
+              <span id="visionMeta" class="sub">카메라 연결 대기 중</span>
+            </div>
+            <div class="btn-row">
+              <button id="visionStreamBtn" class="btn-teal btn-sm" onclick="toggleVisionStream()">▶ 스트림 시작</button>
+              <button class="btn-ghost btn-sm" onclick="refreshVisionOnce()">새로고침</button>
+            </div>
           </div>
-        </div>
 
-        <div class="control-row">
-          <label class="inline" style="cursor: pointer;">
-            <input type="checkbox" id="turtlebotToggle" checked onchange="toggleTurtlebot(this.checked)" />
-            <span><strong>STEP 06 TurtleBot 운반 단계 활성화</strong> (끄면 SO-ARM 분류 완료 시 종료)</span>
-          </label>
-        </div>
-      </section>
+          <div class="vision-frame">
+            <img id="visionPreviewImg" alt="실시간 카메라 탐지 영상" />
+          </div>
 
-      <section class="card">
-        <h2>
-          좌표 변환 모니터 (Depth 카메라 → Dobot)
-          <span class="sub">core/calibration.py 변환 결과</span>
-        </h2>
-        <div class="coord-grid">
-          <div class="coord-box">
-            <h3>📷 Depth 카메라 원시 좌표 (m)</h3>
-            <div id="cameraPoseBox" class="coord-val">감지 데이터 없음</div>
+          <!-- Concise Detected Objects List -->
+          <div id="visionDetList" class="det-chips">
+            <div class="det-row" style="color: var(--muted);">탐지된 물체가 여기에 표시됩니다.</div>
           </div>
-          <div class="coord-box">
-            <h3>🦾 Dobot 변환 목표 좌표</h3>
-            <div id="dobotPoseBox" class="coord-val">변환 데이터 없음</div>
-          </div>
+
+          <!-- Collapsible Vision Options (Hidden by default for clean UI) -->
+          <details class="drawer">
+            <summary>카메라 · ROI 세부 설정</summary>
+            <div class="drawer-body">
+              <div class="btn-row">
+                <label class="inline">
+                  색상
+                  <select id="visionTargetFilter" onchange="onVisionFilterChange()">
+                    <option value="ALL">ALL</option>
+                    <option value="RED">RED</option>
+                    <option value="BLUE">BLUE</option>
+                  </select>
+                </label>
+                <label class="inline">
+                  모드
+                  <select id="visionDetectorMode" onchange="saveVisionConfig()">
+                    <option value="hybrid">HYBRID</option>
+                    <option value="hsv">HSV</option>
+                    <option value="yolo">YOLO</option>
+                  </select>
+                </label>
+                <label class="switch">
+                  <input type="checkbox" id="visionShowDepth" onchange="saveVisionConfig()" />
+                  <span>Depth 표시</span>
+                </label>
+              </div>
+              <div class="btn-row">
+                <span class="sub">ROI (px):</span>
+                <input type="number" id="roiX1" placeholder="x1" style="width:64px;" />
+                <input type="number" id="roiY1" placeholder="y1" style="width:64px;" />
+                <input type="number" id="roiX2" placeholder="x2" style="width:64px;" />
+                <input type="number" id="roiY2" placeholder="y2" style="width:64px;" />
+                <button class="btn-ghost btn-sm" onclick="saveVisionConfig()">적용</button>
+                <button class="btn-ghost btn-sm" onclick="clearVisionRoi()">해제</button>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <!-- Right: Launch Controls + Tabbed Activity Console -->
+        <div class="ops-right">
+          <section class="card">
+            <div class="card-head">
+              <h2 class="card-title">공정 시작</h2>
+              <span class="sub">음성 Fallback 수동 제어</span>
+            </div>
+
+            <div class="action-grid">
+              <button class="btn-red action-btn" onclick="triggerManual('RED')">
+                <span>빨간 블록</span>
+                <small>상품 A</small>
+              </button>
+              <button class="btn-blue action-btn" onclick="triggerManual('BLUE')">
+                <span>파란 블록</span>
+                <small>상품 B</small>
+              </button>
+              <button class="btn-teal action-btn" onclick="triggerManual('ALL')">
+                <span>전체 자동</span>
+                <small>ALL</small>
+              </button>
+            </div>
+
+            <div class="divider-row">
+              <label class="inline">
+                수량
+                <input type="number" id="manualQty" value="1" min="1" max="10" style="width: 60px; text-align:center;" />
+              </label>
+              <label class="switch">
+                <input type="checkbox" id="turtlebotToggle" checked onchange="toggleTurtlebot(this.checked)" />
+                <span>TurtleBot 복귀 포함</span>
+              </label>
+            </div>
+          </section>
+
+          <!-- Unified Activity Card (Logs / History / Coordinates) -->
+          <section class="card">
+            <div class="card-head">
+              <div class="seg-bar">
+                <button class="seg-btn active" data-sub="logs" onclick="switchSubPane('logs')">실시간 로그</button>
+                <button class="seg-btn" data-sub="history" onclick="switchSubPane('history')">완료 이력</button>
+                <button class="seg-btn" data-sub="coords" onclick="switchSubPane('coords')">좌표 변환</button>
+              </div>
+              <button class="btn-ghost btn-sm" onclick="clearLogs()">지우기</button>
+            </div>
+
+            <div id="sub-logs" class="sub-pane active">
+              <div id="logBox" class="log-box"></div>
+            </div>
+
+            <div id="sub-history" class="sub-pane">
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Job ID</th>
+                      <th>입력</th>
+                      <th>대상</th>
+                      <th>결과</th>
+                      <th>소요</th>
+                    </tr>
+                  </thead>
+                  <tbody id="historyBody">
+                    <tr><td colspan="5" style="color: var(--muted);">완료된 작업이 없습니다.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div id="sub-coords" class="sub-pane">
+              <div class="coord-stack">
+                <div class="coord-box">
+                  <h4>Depth 카메라 원시 좌표 (m)</h4>
+                  <div id="cameraPoseBox" class="coord-val">감지 데이터 없음</div>
+                </div>
+                <div class="coord-box">
+                  <h4>Dobot 변환 목표 좌표</h4>
+                  <div id="dobotPoseBox" class="coord-val">변환 데이터 없음</div>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
-      </section>
+      </div>
     </div>
 
-    <!-- 3. Whisper+LLM JSON 테스트기 & Mock 시뮬레이션 설정 -->
-    <div class="grid-3">
-      <section class="card">
-        <h2>
-          Whisper + LLM JSON 수신 테스트기
-          <span class="sub">POST /api/v1/workflow/llm-trigger</span>
-        </h2>
-        <textarea id="llmJsonInput" rows="7">{
+    <!-- ===================================================================
+         TAB 2: 로봇 · 보정 (Dobot Magician & Hand-Eye Calibration)
+         =================================================================== -->
+    <div id="tab-dobot" class="tab-panel">
+      <!-- Live Dobot Bar -->
+      <div class="pose-strip">
+        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+          <span class="sub" style="font-weight:700;">Dobot 현재 좌표</span>
+          <span id="dobotLivePoseText" class="pose-mono">조회 중...</span>
+          <span id="calibStatusPill" class="pill warn"><span class="dot"></span>확인 중</span>
+        </div>
+        <div class="btn-row">
+          <button class="btn-ghost btn-sm" onclick="refreshDobotPose()">좌표 읽기</button>
+          <button class="btn-ghost btn-sm" onclick="homeDobot()">HOME</button>
+          <button class="btn-teal btn-sm" onclick="setDobotSuction(true)">흡착 ON</button>
+          <button class="btn-ghost btn-sm" onclick="setDobotSuction(false)">흡착 OFF</button>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- Left: MoveJ / MoveL Pick Plan & Execute -->
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">MoveJ / MoveL 픽킹 실행</h2>
+            <span class="sub">지시된 블록 자동 좌표 변환</span>
+          </div>
+
+          <div class="btn-row" style="margin-bottom: 10px;">
+            <label class="inline" style="flex:1;">
+              실행 단계
+              <select id="dobotExecMode" style="flex:1;">
+                <option value="hover_only">1차 위치확인 (허공 정지, 흡착 OFF)</option>
+                <option value="pick_only">블록 파지만 (Pick + 상승)</option>
+                <option value="pick_and_place">파지 + 컨베이어 적재 전체</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="btn-row" style="margin-bottom: 12px;">
+            <button class="btn-red btn-sm" onclick="executeDobotPick('RED')">RED 이동 실행</button>
+            <button class="btn-blue btn-sm" onclick="executeDobotPick('BLUE')">BLUE 이동 실행</button>
+            <button class="btn-ghost btn-sm" onclick="generatePickPlan('RED')">RED 미리보기</button>
+            <button class="btn-ghost btn-sm" onclick="generatePickPlan('BLUE')">BLUE 미리보기</button>
+          </div>
+
+          <div class="coord-box" style="margin-bottom: 10px;">
+            <h4>변환된 목표 좌표</h4>
+            <div id="pickPlanSummaryVal" class="coord-val">미리보기 또는 실행을 누르면 좌표가 표시됩니다.</div>
+          </div>
+
+          <div class="table-wrap" style="max-height: 240px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>#</th>
+                  <th>동작</th>
+                  <th>명령 (mm, deg)</th>
+                  <th>설명</th>
+                </tr>
+              </thead>
+              <tbody id="pickPlanBody">
+                <tr><td colspan="4" style="color: var(--muted);">생성된 경로가 없습니다.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="pickPlanWarnings" class="warn-box" style="display: none;"></div>
+        </section>
+
+        <!-- Right: Fine Offset Tuning + Collapsible 4~6 Point Calibration -->
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">좌표 미세 보정 · 캘리브레이션</h2>
+            <span id="calibResultBox" class="sub">행렬 정보 로딩 중</span>
+          </div>
+
+          <div class="btn-row" style="margin-bottom: 12px;">
+            <button class="btn-ghost btn-sm" onclick="setHoverPreset(30)">+30mm 허공 안전모드</button>
+            <button class="btn-ghost btn-sm" onclick="setHoverPreset(0)">0mm 실제 파지높이</button>
+          </div>
+
+          <div class="mock-form" style="grid-template-columns: repeat(3, 1fr);">
+            <div class="field">
+              <label>미세 dX (mm)</label>
+              <input type="number" id="tuneDx" step="0.5" value="0" />
+            </div>
+            <div class="field">
+              <label>미세 dY (mm)</label>
+              <input type="number" id="tuneDy" step="0.5" value="0" />
+            </div>
+            <div class="field">
+              <label>미세 dZ (mm)</label>
+              <input type="number" id="tuneDz" step="0.5" value="0" />
+            </div>
+            <div class="field">
+              <label>상공 접근 (mm)</label>
+              <input type="number" id="tuneApproach" step="5" value="55" />
+            </div>
+            <div class="field">
+              <label>허공 테스트 (+Z mm)</label>
+              <input type="number" id="tuneHover" step="5" value="30" />
+            </div>
+            <div class="field" style="justify-content: flex-end;">
+              <button class="btn-teal btn-sm" onclick="applyCalibrationTuning()" style="height: 33px;">보정 저장</button>
+            </div>
+          </div>
+
+          <details class="drawer">
+            <summary>Hand-Eye 기준점 재측정 (4~6점 Kabsch SVD)</summary>
+            <div class="drawer-body">
+              <div class="btn-row">
+                <button class="btn-red btn-sm" onclick="captureCalibrationPoint('RED', true)">RED 동시 기록</button>
+                <button class="btn-blue btn-sm" onclick="captureCalibrationPoint('BLUE', true)">BLUE 동시 기록</button>
+                <button class="btn-ghost btn-sm" onclick="addCalibrationRow()">+ 행 추가</button>
+                <button class="btn-teal btn-sm" onclick="solveCalibration()">행렬 계산 &amp; 적용</button>
+              </div>
+              <div class="table-wrap" style="max-height: 220px;">
+                <table class="calib-table">
+                  <thead>
+                    <tr>
+                      <th>라벨</th>
+                      <th>CamX</th>
+                      <th>CamY</th>
+                      <th>CamZ</th>
+                      <th>DobX</th>
+                      <th>DobY</th>
+                      <th>DobZ</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody id="calibPointsBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </details>
+        </section>
+      </div>
+    </div>
+
+    <!-- ===================================================================
+         TAB 3: 테스트 · 설정 (LLM JSON Tester + Mock & System Info)
+         =================================================================== -->
+    <div id="tab-sim" class="tab-panel">
+      <div class="grid-2">
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Whisper + LLM JSON 테스트</h2>
+            <span class="sub">POST /api/v1/workflow/llm-trigger</span>
+          </div>
+          <textarea id="llmJsonInput" rows="8">{
   "action": "start_workflow",
   "target_color": "빨간 블록",
   "quantity": 1,
   "raw_text": "빨간 블록 분류해서 옮겨줘"
 }</textarea>
-        <div class="btn-row" style="margin-top: 10px;">
-          <button class="btn-teal btn-sm" onclick="sendLlmJson()">📨 LLM JSON 전송 테스트</button>
-          <button class="btn-neutral btn-sm" onclick="fillLlmSample('BLUE')">파란 블록 예시</button>
-          <button class="btn-neutral btn-sm" onclick="fillLlmSample('ABORT')">중단 명령 예시</button>
-        </div>
-      </section>
+          <div class="btn-row" style="margin-top: 12px;">
+            <button class="btn-teal btn-sm" onclick="sendLlmJson()">전송 테스트</button>
+            <button class="btn-ghost btn-sm" onclick="fillLlmSample('RED')">RED 예시</button>
+            <button class="btn-ghost btn-sm" onclick="fillLlmSample('BLUE')">BLUE 예시</button>
+            <button class="btn-danger btn-sm" onclick="fillLlmSample('ABORT')">중단 예시</button>
+          </div>
+        </section>
 
-      <section class="card">
-        <h2>
-          Mock 시뮬레이션 설정 (기기 미연결 테스트용)
-          <span class="sub">PATCH /api/v1/mock/config</span>
-        </h2>
-        <div class="mock-form">
-          <div class="field">
-            <label>단계별 지연 시간 (초)</label>
-            <input type="number" id="mockDelay" step="0.1" min="0.1" max="10" value="1.0" />
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">Mock 시뮬레이션 · 시스템 정보</h2>
+            <a class="docs-link" href="/docs" target="_blank" rel="noopener">Swagger API ↗</a>
           </div>
-          <div class="field" style="grid-column: span 2;">
-            <label>강제 실패 시뮬레이션 단계</label>
-            <select id="mockFailStage">
-              <option value="">없음 (정상 성공)</option>
-              <option value="DETECTING">DETECTING (물체 미감지)</option>
-              <option value="DOBOT_PICK_PLACE">DOBOT_PICK_PLACE (파지 실패)</option>
-              <option value="RAIL_TRANSFER">RAIL_TRANSFER (컨베이어 오류)</option>
-              <option value="SOARM_SORT">SOARM_SORT (SO-ARM 분류 실패)</option>
-              <option value="TURTLEBOT_DELIVERY">TURTLEBOT_DELIVERY (주행 실패)</option>
-            </select>
+
+          <div class="mock-form">
+            <div class="field">
+              <label>단계 지연 (초)</label>
+              <input type="number" id="mockDelay" step="0.1" min="0.1" max="10" value="1.0" />
+            </div>
+            <div class="field" style="grid-column: span 2;">
+              <label>강제 실패 단계</label>
+              <select id="mockFailStage">
+                <option value="">없음 (정상 성공)</option>
+                <option value="DETECTING">DETECTING</option>
+                <option value="DOBOT_PICK_PLACE">DOBOT_PICK_PLACE</option>
+                <option value="RAIL_TRANSFER">RAIL_TRANSFER</option>
+                <option value="SOARM_SORT">SOARM_SORT</option>
+                <option value="TURTLEBOT_DELIVERY">TURTLEBOT_DELIVERY</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>가상 Cam X (m)</label>
+              <input type="number" id="mockCamX" step="0.01" value="0.05" />
+            </div>
+            <div class="field">
+              <label>가상 Cam Y (m)</label>
+              <input type="number" id="mockCamY" step="0.01" value="-0.03" />
+            </div>
+            <div class="field">
+              <label>가상 Cam Z (m)</label>
+              <input type="number" id="mockCamZ" step="0.01" value="0.45" />
+            </div>
           </div>
-          <div class="field">
-            <label>가상 카메라 X (m)</label>
-            <input type="number" id="mockCamX" step="0.01" value="0.05" />
+          <button class="btn-teal btn-sm" onclick="saveMockConfig()">Mock 설정 적용</button>
+
+          <div class="divider-row">
+            <span class="sub" style="font-weight:700;">연결 어댑터 모드</span>
+            <div id="adapterPills" class="adapter-list"></div>
           </div>
-          <div class="field">
-            <label>가상 카메라 Y (m)</label>
-            <input type="number" id="mockCamY" step="0.01" value="-0.03" />
-          </div>
-          <div class="field">
-            <label>가상 카메라 Z (m)</label>
-            <input type="number" id="mockCamZ" step="0.01" value="0.45" />
-          </div>
-        </div>
-        <button class="btn-neutral btn-sm" onclick="saveMockConfig()">💾 Mock 설정 적용</button>
-      </section>
+        </section>
+      </div>
     </div>
 
-    <!-- 4. 실시간 로그 & 작업 이력 -->
-    <div class="grid-2">
+    <!-- ===================================================================
+         TAB 4: 시스템 구조 (Live ROS 2 + FastAPI Architecture Overview)
+         =================================================================== -->
+    <div id="tab-arch" class="tab-panel">
+      <!-- Card 1: 3-Column Visual Architecture Diagram -->
       <section class="card">
-        <h2>
-          실시간 공정 로그
-          <button class="btn-neutral btn-sm" onclick="clearLogs()">화면 지우기</button>
-        </h2>
-        <div id="logBox" class="log-box"></div>
-      </section>
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">ROS 2 Humble (rclpy) + FastAPI 전체 관제 아키텍처</h2>
+            <span class="sub">각 노드 카드의 우측 배지는 현재 서버에 연결된 어댑터 모드(ROS2 / MAGICIAN / REALSENSE / MOCK)를 실시간 반영합니다.</span>
+          </div>
+        </div>
 
-      <section class="card">
-        <h2>
-          최근 사이클 완료 이력
-          <span class="sub">최대 20건</span>
-        </h2>
-        <div style="max-height: 250px; overflow-y: auto;">
-          <table>
-            <thead>
-              <tr>
-                <th>Job ID</th>
-                <th>입력</th>
-                <th>대상</th>
-                <th>결과</th>
-                <th>소요</th>
-              </tr>
-            </thead>
-            <tbody id="historyBody">
-              <tr><td colspan="5" style="color: var(--muted);">아직 완료된 작업이 없습니다.</td></tr>
-            </tbody>
-          </table>
+        <div class="arch-flow">
+          <!-- Column 1: Triggers / Inputs -->
+          <div class="arch-col">
+            <div class="arch-col-title">1. 입력 계층 (Trigger)</div>
+
+            <div class="arch-node">
+              <div class="arch-node-head">
+                <strong>Whisper + LLM Tool Calling</strong>
+                <span class="pill">REST</span>
+              </div>
+              <div class="arch-node-desc">자연어 음성 명령 → JSON 트리거</div>
+              <code class="arch-endpoint">POST /api/v1/workflow/llm-trigger</code>
+            </div>
+
+            <div class="arch-node">
+              <div class="arch-node-head">
+                <strong>웹 관제 대시보드 (Fallback)</strong>
+                <span class="pill ok"><span class="dot"></span>LIVE</span>
+              </div>
+              <div class="arch-node-desc">수동 시작 · 실시간 영상 · 보정 · E-STOP</div>
+              <code class="arch-endpoint">REST /api/v1/* · WS /ws/status</code>
+            </div>
+          </div>
+
+          <div class="arch-arrow" aria-hidden="true">→</div>
+
+          <!-- Column 2: Central Orchestrator -->
+          <div class="arch-col arch-col-center">
+            <div class="arch-col-title">2. 중앙 관제 서버 (logistics_orchestrator)</div>
+
+            <div class="arch-node arch-node-accent">
+              <div class="arch-node-head">
+                <strong>FactoryCoordinator (FSM)</strong>
+                <span class="pill run"><span class="dot"></span>6-STEP</span>
+              </div>
+              <div class="arch-node-desc">순차 제어 · 단계 타임아웃 · 중복차단(409) · 비상 정지(ABORT)</div>
+            </div>
+
+            <div class="arch-node arch-node-accent">
+              <div class="arch-node-head">
+                <strong>Hand-Eye Calibration</strong>
+                <span class="pill">Kabsch SVD</span>
+              </div>
+              <div class="arch-node-desc">4×4 강체 변환 · 미세 보정(dX,dY,dZ) · 흡착컵 59.7mm 끝단 보정 · 작업영역 검사</div>
+            </div>
+
+            <div class="arch-node arch-node-accent">
+              <div class="arch-node-head">
+                <strong>ROS2BridgeManager (rclpy)</strong>
+                <span class="pill">MultiThreaded</span>
+              </div>
+              <div class="arch-node-desc">백그라운드 executor 스레드 · <code>asyncio.to_thread</code> 비블로킹 대기 · Future 취소 가드</div>
+            </div>
+          </div>
+
+          <div class="arch-arrow" aria-hidden="true">⇄</div>
+
+          <!-- Column 3: 5 Hardware ROS 2 Nodes -->
+          <div class="arch-col">
+            <div class="arch-col-title">3. ROS 2 하드웨어 노드 (5종)</div>
+
+            <div class="arch-node">
+              <div class="arch-node-head">
+                <strong>logistics_vision (vision_node)</strong>
+                <span id="arch-mode-vision" class="pill"><span class="dot"></span>-</span>
+              </div>
+              <div class="arch-node-desc">RealSense D435i · YOLO/HSV + 5프레임 중앙값 Depth</div>
+              <code class="arch-endpoint">Srv /vision/detect_object · Topic /vision/annotated/compressed</code>
+            </div>
+
+            <div class="arch-node">
+              <div class="arch-node-head">
+                <strong>logistics_dobot (dobot_action_server)</strong>
+                <span id="arch-mode-dobot" class="pill"><span class="dot"></span>-</span>
+              </div>
+              <div class="arch-node-desc">Dobot Magician USB Serial · 선상승 MoveL→MoveJ→MoveL</div>
+              <code class="arch-endpoint">Action /dobot/pick_place · Topic /dobot/pose · Srv home/suction/estop</code>
+            </div>
+
+            <div class="arch-node">
+              <div class="arch-node-head">
+                <strong>logistics_conveyor</strong>
+                <span id="arch-mode-rail" class="pill"><span class="dot"></span>-</span>
+              </div>
+              <div class="arch-node-desc">컨베이어 레일 정량 이송 · 종점 센서 확인</div>
+              <code class="arch-endpoint">Action /rail/transfer (arrived_at_end 검증)</code>
+            </div>
+
+            <div class="arch-node">
+              <div class="arch-node-head">
+                <strong>logistics_soarm</strong>
+                <span id="arch-mode-soarm" class="pill"><span class="dot"></span>-</span>
+              </div>
+              <div class="arch-node-desc">SO-ARM (ACT / Diffusion) 모방학습 분류 · 적재</div>
+              <code class="arch-endpoint">Action /soarm/sort (loaded_verified 검증)</code>
+            </div>
+
+            <div class="arch-node">
+              <div class="arch-node-head">
+                <strong>logistics_turtlebot</strong>
+                <span id="arch-mode-turtlebot" class="pill"><span class="dot"></span>-</span>
+              </div>
+              <div class="arch-node-desc">TurtleBot3 Nav2 자율주행 복귀 (ON/OFF 토글)</div>
+              <code class="arch-endpoint">Action /turtlebot/deliver (unit quaternion 적용)</code>
+            </div>
+          </div>
         </div>
       </section>
+
+      <!-- Card 2: Interface Contract Table & Dobot Safe Pick Pipeline -->
+      <div class="grid-2">
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">ROS 2 인터페이스 계약표</h2>
+            <span class="sub">단위: m / rad / unit quaternion / frame_id</span>
+          </div>
+          <div class="table-wrap" style="max-height: 360px;">
+            <table>
+              <thead>
+                <tr>
+                  <th>유형</th>
+                  <th>이름</th>
+                  <th>메시지 타입</th>
+                  <th>비고</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><span class="wp-motion-l">Service</span></td>
+                  <td><code>/vision/detect_object</code></td>
+                  <td><code>DetectObject.srv</code></td>
+                  <td>카메라 3D 좌표(m)</td>
+                </tr>
+                <tr>
+                  <td><span class="wp-motion-io">Topic</span></td>
+                  <td><code>/vision/annotated/compressed</code></td>
+                  <td><code>CompressedImage</code></td>
+                  <td>JPEG 오버레이 스트림</td>
+                </tr>
+                <tr>
+                  <td><span class="wp-motion-j">Action</span></td>
+                  <td><code>/dobot/pick_place</code></td>
+                  <td><code>DobotPickPlace.action</code></td>
+                  <td>선상승·MoveJ/L·적재</td>
+                </tr>
+                <tr>
+                  <td><span class="wp-motion-io">Topic</span></td>
+                  <td><code>/dobot/pose</code></td>
+                  <td><code>PoseStamped</code></td>
+                  <td>흡착컵 끝단 실시간 좌표</td>
+                </tr>
+                <tr>
+                  <td><span class="wp-motion-l">Service</span></td>
+                  <td><code>/dobot/home · suction · emergency_stop</code></td>
+                  <td><code>Trigger / SetBool</code></td>
+                  <td>원점·흡착·즉시정지</td>
+                </tr>
+                <tr>
+                  <td><span class="wp-motion-j">Action</span></td>
+                  <td><code>/rail/transfer</code></td>
+                  <td><code>RailTransfer.action</code></td>
+                  <td><code>arrived_at_end</code> 체크</td>
+                </tr>
+                <tr>
+                  <td><span class="wp-motion-j">Action</span></td>
+                  <td><code>/soarm/sort</code></td>
+                  <td><code>SoArmSort.action</code></td>
+                  <td><code>loaded_verified</code> 체크</td>
+                </tr>
+                <tr>
+                  <td><span class="wp-motion-j">Action</span></td>
+                  <td><code>/turtlebot/deliver</code></td>
+                  <td><code>TurtleBotDeliver.action</code></td>
+                  <td>Nav2 <code>map</code> 좌표 복귀</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">좌표 변환 · Dobot 안전 픽킹 흐름</h2>
+            <span class="sub">바구니 테두리 회피 설계</span>
+          </div>
+
+          <div class="coord-box" style="margin-bottom: 12px;">
+            <h4>1. 좌표 변환 파이프라인</h4>
+            <div class="arch-step-list">
+              <div><strong>① RealSense D435i</strong> → <code>camera_color_optical_frame (m)</code></div>
+              <div><strong>② Hand-Eye 4×4 + 미세 보정</strong> → <code>dobot_base_frame (m/mm)</code></div>
+              <div><strong>③ 흡착컵 끝단 역보정</strong> → <code>tip_to_flange (59.7mm)</code> 후 펌웨어 전송</div>
+            </div>
+          </div>
+
+          <div class="coord-box">
+            <h4>2. 바구니 회피 MoveJ / MoveL 시퀀스</h4>
+            <div class="arch-step-list">
+              <div><span class="wp-motion-io">0. ALARM CLEAR</span> 모션 시작 전 알람(빨간 LED) 자동 해제</div>
+              <div><span class="wp-motion-l">1. PRE_LIFT (MoveL)</span> 현재 위치에서 바구니 상공(<code>+85mm</code>)으로 수직 선상승</div>
+              <div><span class="wp-motion-j">2. APPROACH (MoveJ)</span> 바구니 상공 안전 높이로 수평 이동</div>
+              <div><span class="wp-motion-l">3. DESCEND (MoveL)</span> Z축 수직 직선 하강 → 흡착 ON</div>
+              <div><span class="wp-motion-l">4. RETRACT (MoveL)</span> Z축 수직 상승으로 바구니 탈출 → 적재 이동</div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- Card 3: Package Structure & 1-Click Copy Launch Commands -->
+      <div class="grid-2">
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">레포지토리 패키지 구성</h2>
+            <span class="sub">ROS 2 Humble (colcon 빌드 대상)</span>
+          </div>
+          <pre class="arch-code-block">smart-logistics-agent/
+├── logistics_interfaces/    # 커스텀 .srv 1종 / .action 4종 (CMake)
+├── logistics_vision/        # D435i + YOLO/HSV 3D 노드 (vision_node)
+├── logistics_dobot/         # Dobot Magician Action 서버 (dobot_action_server)
+├── logistics_orchestrator/  # FastAPI + Web UI + rclpy 브릿지 서버
+└── scripts/
+    └── run_ros2_orchestrator.sh  # ROS 2 환경 소싱 후 웹 서버 기동</pre>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2 class="card-title">ROS 2 (rclpy) 실행 명령어</h2>
+            <button class="btn-ghost btn-sm" onclick="copyArchCmd('archLaunchCmd')">명령어 복사</button>
+          </div>
+          <pre id="archLaunchCmd" class="arch-code-block"># 터미널 1: Vision 서비스 + 프리뷰 토픽
+source /opt/ros/humble/setup.bash && source install/setup.bash
+ros2 run logistics_vision vision_node --ros-args -p detector_mode:=hybrid -p roi_xyxy:="[300, 80, 610, 360]" -p device:=cpu
+
+# 터미널 2: Dobot Magician Action 서버 (충전/테스트 시 -p mock_mode:=true)
+source /opt/ros/humble/setup.bash && source install/setup.bash
+ros2 run logistics_dobot dobot_action_server --ros-args -p port:=/dev/ttyACM0 -p velocity_ratio:=40.0 -p approach_height_mm:=85.0
+
+# 터미널 3: 중앙 관제 웹 서버 (rclpy)
+VISION_MODE=ros2 DOBOT_MODE=ros2 RAIL_MODE=mock SOARM_MODE=mock TURTLEBOT_MODE=mock ./scripts/run_ros2_orchestrator.sh</pre>
+        </section>
+      </div>
     </div>
   </main>
 
   <div id="toast" class="toast"></div>
-
-  <script>
-    const STAGE_ORDER = [
-      "IDLE",
-      "DETECTING",
-      "DOBOT_PICK_PLACE",
-      "RAIL_TRANSFER",
-      "SOARM_SORT",
-      "TURTLEBOT_DELIVERY",
-      "COMPLETED"
-    ];
-
-    function showToast(msg, isError = false) {
-      const el = document.getElementById("toast");
-      el.textContent = msg;
-      el.style.borderColor = isError ? "#ef4444" : "#14b8a6";
-      el.style.display = "block";
-      clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => { el.style.display = "none"; }, 3000);
-    }
-
-    function renderStatus(s) {
-      if (!s) return;
-      const badge = document.getElementById("stateBadge");
-      badge.textContent = s.state;
-      badge.className = "pill " + (
-        s.state === "COMPLETED" ? "ok" :
-        (s.state === "ERROR" || s.state === "ABORTED") ? "err" :
-        s.state === "IDLE" ? "" : "run"
-      );
-
-      document.getElementById("currentMessage").textContent = s.current_step_message || "";
-      document.getElementById("activeJobMeta").textContent = s.active_job_id
-        ? `Job: ${s.active_job_id} | 입력: ${s.active_source || "-"} | 색상: ${s.target_color || "-"}`
-        : "현재 작업 없음";
-
-      document.getElementById("turtlebotToggle").checked = Boolean(s.enable_turtlebot_step);
-
-      // Pipeline highlight
-      const curIdx = STAGE_ORDER.indexOf(s.state);
-      document.querySelectorAll("#pipeline .step").forEach((el) => {
-        const st = el.dataset.stage;
-        const idx = STAGE_ORDER.indexOf(st);
-        el.classList.remove("active", "done", "disabled");
-        if (st === "TURTLEBOT_DELIVERY" && !s.enable_turtlebot_step) {
-          el.classList.add("disabled");
-        }
-        if (st === s.state) {
-          el.classList.add("active");
-        } else if (curIdx > 0 && idx > 0 && idx < curIdx) {
-          if (!(st === "TURTLEBOT_DELIVERY" && !s.enable_turtlebot_step)) {
-            el.classList.add("done");
-          }
-        }
-      });
-
-      // Adapter mode pills
-      const pills = document.getElementById("adapterPills");
-      pills.innerHTML = "";
-      Object.entries(s.adapter_modes || {}).forEach(([dev, mode]) => {
-        const span = document.createElement("span");
-        span.className = "pill " + (mode === "ros2" ? "ok" : "");
-        span.textContent = `${dev}: ${mode.toUpperCase()}`;
-        pills.appendChild(span);
-      });
-
-      // Coordinates
-      const camBox = document.getElementById("cameraPoseBox");
-      if (s.camera_pose) {
-        const p = s.camera_pose;
-        camBox.textContent = `frame: ${p.frame_id}\nx: ${p.x} m\ny: ${p.y} m\nz: ${p.z} m`;
-      } else {
-        camBox.textContent = "감지 데이터 없음";
-      }
-
-      const dobBox = document.getElementById("dobotPoseBox");
-      if (s.dobot_pose) {
-        const p = s.dobot_pose;
-        const mm = s.dobot_pose_mm;
-        dobBox.textContent =
-          `frame: ${p.frame_id}\n` +
-          `m : (${p.x}, ${p.y}, ${p.z})\n` +
-          (mm ? `mm: (${mm.x_mm}, ${mm.y_mm}, ${mm.z_mm})` : "");
-      } else {
-        dobBox.textContent = "변환 데이터 없음";
-      }
-    }
-
-    function appendLog(log) {
-      const box = document.getElementById("logBox");
-      const div = document.createElement("div");
-      div.className = `log-line lvl-${log.level || "INFO"}`;
-      const ts = (log.timestamp || "").split("T")[1]?.slice(0, 8) || "";
-      div.innerHTML = `<span class="log-ts">[${ts}]</span><span class="log-stage">[${log.stage}]</span>`;
-      div.appendChild(document.createTextNode(log.message || ""));
-      box.appendChild(div);
-      box.scrollTop = box.scrollHeight;
-    }
-
-    function renderHistory(items) {
-      const body = document.getElementById("historyBody");
-      if (!items || !items.length) {
-        body.innerHTML = '<tr><td colspan="5" style="color: var(--muted);">아직 완료된 작업이 없습니다.</td></tr>';
-        return;
-      }
-      body.innerHTML = items.map((r) => `
-        <tr>
-          <td style="font-family: Consolas, monospace;">${r.job_id}</td>
-          <td>${r.source === "llm" ? "🎤 LLM" : "🖱️ 웹"}</td>
-          <td>${r.target_color}</td>
-          <td><strong>${r.final_state}</strong></td>
-          <td>${r.duration_sec != null ? r.duration_sec + "s" : "-"}</td>
-        </tr>
-      `).join("");
-    }
-
-    function clearLogs() {
-      document.getElementById("logBox").innerHTML = "";
-    }
-
-    async function apiCall(url, method = "POST", body = null) {
-      const opts = { method, headers: { "Content-Type": "application/json" } };
-      if (body !== null) opts.body = JSON.stringify(body);
-      const res = await fetch(url, opts);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showToast(data.detail || `요청 실패 (${res.status})`, true);
-        return null;
-      }
-      return data;
-    }
-
-    async function triggerManual(color) {
-      const qty = parseInt(document.getElementById("manualQty").value || "1", 10);
-      const s = await apiCall("/api/v1/workflow/manual-trigger", "POST", {
-        target_color: color,
-        quantity: qty
-      });
-      if (!s) return;
-      renderStatus(s);
-      showToast(`수동 실행 요청 완료 (${color}, ${qty}회)`);
-    }
-
-    async function abortWorkflow() {
-      const s = await apiCall("/api/v1/workflow/abort", "POST");
-      if (!s) return;
-      renderStatus(s);
-      showToast("비상 정지를 전송했습니다.", true);
-    }
-
-    async function resetWorkflow() {
-      const s = await apiCall("/api/v1/workflow/reset", "POST");
-      if (!s) return;
-      renderStatus(s);
-      showToast("시스템을 IDLE 상태로 초기화했습니다.");
-    }
-
-    async function toggleTurtlebot(enabled) {
-      const s = await apiCall("/api/v1/config", "PATCH", { enable_turtlebot_step: enabled });
-      if (!s) return;
-      renderStatus(s);
-      showToast(`TurtleBot 단계: ${enabled ? "ON" : "OFF"}`);
-    }
-
-    function fillLlmSample(type) {
-      const el = document.getElementById("llmJsonInput");
-      if (type === "BLUE") {
-        el.value = JSON.stringify({
-          action: "start_workflow",
-          target_color: "상품B",
-          quantity: 1,
-          raw_text: "파란색 상품 B 옮겨줘"
-        }, null, 2);
-      } else if (type === "ABORT") {
-        el.value = JSON.stringify({
-          action: "abort",
-          target_color: "ALL",
-          raw_text: "당장 멈춰"
-        }, null, 2);
-      }
-    }
-
-    async function sendLlmJson() {
-      let parsed;
-      try {
-        parsed = JSON.parse(document.getElementById("llmJsonInput").value);
-      } catch (e) {
-        showToast("JSON 형식이 올바르지 않습니다: " + e.message, true);
-        return;
-      }
-      const s = await apiCall("/api/v1/workflow/llm-trigger", "POST", parsed);
-      if (!s) return;
-      renderStatus(s);
-      showToast("LLM JSON 요청을 서버로 전송했습니다.");
-    }
-
-    async function loadMockConfig() {
-      const cfg = await apiCall("/api/v1/mock/config", "GET");
-      if (!cfg) return;
-      document.getElementById("mockDelay").value = cfg.step_delay_sec;
-      document.getElementById("mockFailStage").value = cfg.fail_stage || "";
-      document.getElementById("mockCamX").value = cfg.override_camera_x;
-      document.getElementById("mockCamY").value = cfg.override_camera_y;
-      document.getElementById("mockCamZ").value = cfg.override_camera_z;
-    }
-
-    async function saveMockConfig() {
-      const failVal = document.getElementById("mockFailStage").value;
-      const res = await apiCall("/api/v1/mock/config", "PATCH", {
-        step_delay_sec: parseFloat(document.getElementById("mockDelay").value || "1.0"),
-        fail_stage: failVal || null,
-        override_camera_x: parseFloat(document.getElementById("mockCamX").value || "0.05"),
-        override_camera_y: parseFloat(document.getElementById("mockCamY").value || "-0.03"),
-        override_camera_z: parseFloat(document.getElementById("mockCamZ").value || "0.45")
-      });
-      if (!res) return;
-      showToast("Mock 시뮬레이션 설정이 적용되었습니다.");
-    }
-
-    function connectWs() {
-      const proto = location.protocol === "https:" ? "wss" : "ws";
-      const ws = new WebSocket(`${proto}://${location.host}/ws/status`);
-      const wsBadge = document.getElementById("wsBadge");
-
-      ws.onopen = () => {
-        wsBadge.textContent = "WS 실시간 연결됨";
-        wsBadge.className = "pill ok";
-      };
-      ws.onmessage = (ev) => {
-        const data = JSON.parse(ev.data);
-        if (data.type === "snapshot") {
-          renderStatus(data.status);
-          clearLogs();
-          (data.logs || []).forEach(appendLog);
-          renderHistory(data.history || []);
-        } else if (data.type === "log") {
-          renderStatus(data.status);
-          appendLog(data.log);
-        } else if (data.type === "history_update") {
-          renderStatus(data.status);
-          renderHistory(data.history || []);
-        }
-      };
-      ws.onclose = () => {
-        wsBadge.textContent = "WS 재연결 중...";
-        wsBadge.className = "pill warn";
-        setTimeout(connectWs, 2000);
-      };
-    }
-
-    loadMockConfig();
-    connectWs();
-  </script>
+  <script src="/static/app.js"></script>
 </body>
 </html>

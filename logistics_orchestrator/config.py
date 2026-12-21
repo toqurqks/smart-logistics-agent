@@ -28,23 +28,69 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
+def _env_roi(name: str, default: tuple[int, int, int, int] | None = None) -> tuple[int, int, int, int] | None:
+    raw = os.getenv(name)
+    if not raw:
+        return default
+    parts = [p.strip() for p in raw.split(",")]
+    if len(parts) != 4:
+        return default
+    try:
+        x1, y1, x2, y2 = (int(p) for p in parts)
+        if x2 > x1 and y2 > y1:
+            return (x1, y1, x2, y2)
+    except ValueError:
+        pass
+    return default
+
+
 @dataclass
 class ServerConfig:
     # =========================================================================
-    # 1. 장비 통신 모드 설정 (Mock <-> ROS 2 전환 스위치)
-    #    - "mock" : 실제 기기 없이 가상 시뮬레이션으로 테스트
-    #    - "ros2" : 실제 ROS 2 Humble (rclpy) Service/Action 노드로 통신
-    #    장비별 모드를 개별 지정할 수 있어, Dobot만 먼저 붙이고 SO-ARM은 Mock으로
+    # 1. 장비 통신 모드 설정 (Mock <-> RealSense 직접 <-> ROS 2 전환 스위치)
+    #    - "mock"      : 실제 기기 없이 가상 시뮬레이션으로 테스트
+    #    - "realsense" : (vision 전용) 로컬 RealSense D435i + YOLO/HSV 직접 연결
+    #    - "ros2"      : 실제 ROS 2 Humble (rclpy) Service/Action 노드로 통신
+    #    장비별 모드를 개별 지정할 수 있어, Vision/Dobot만 먼저 붙이고 나머지는 Mock으로
     #    두는 등 단계별 통합 테스트가 가능합니다.
     # =========================================================================
     default_adapter_mode: str = field(
-        default_factory=lambda: os.getenv("ADAPTER_MODE", "mock").lower()
+        default_factory=lambda: os.getenv("ADAPTER_MODE", "auto").lower()
     )
     vision_mode: str | None = field(default_factory=lambda: os.getenv("VISION_MODE"))
     dobot_mode: str | None = field(default_factory=lambda: os.getenv("DOBOT_MODE"))
     rail_mode: str | None = field(default_factory=lambda: os.getenv("RAIL_MODE"))
     soarm_mode: str | None = field(default_factory=lambda: os.getenv("SOARM_MODE"))
     turtlebot_mode: str | None = field(default_factory=lambda: os.getenv("TURTLEBOT_MODE"))
+
+    # 로컬 RealSense 비전 어댑터 설정 (`VISION_MODE=realsense`일 때 사용)
+    vision_detector_mode: str = field(
+        default_factory=lambda: os.getenv("VISION_DETECTOR_MODE", "hybrid").lower()
+    )
+    vision_model_path: str = field(
+        default_factory=lambda: os.getenv("VISION_MODEL_PATH", "../logistics_vision/yolov8n.pt")
+    )
+    vision_roi_xyxy: tuple[int, int, int, int] | None = field(
+        default_factory=lambda: _env_roi("VISION_ROI", None)
+    )
+    vision_stable_frames: int = field(
+        default_factory=lambda: int(os.getenv("VISION_STABLE_FRAMES", "5"))
+    )
+    vision_device: str = field(
+        default_factory=lambda: os.getenv("VISION_DEVICE", "cpu")
+    )
+
+    # 로컬 Dobot Magician USB Serial 설정 (`DOBOT_MODE=magician`일 때 사용)
+    dobot_port: str | None = field(default_factory=lambda: os.getenv("DOBOT_PORT"))
+    dobot_velocity_ratio: float = field(
+        default_factory=lambda: _env_float("DOBOT_VELOCITY_RATIO", 45.0)
+    )
+    dobot_tool: str = field(
+        default_factory=lambda: os.getenv("DOBOT_TOOL", "suction").lower()
+    )
+    dobot_tool_radial_offset_mm: float = field(
+        default_factory=lambda: _env_float("DOBOT_SUCTION_OFFSET_MM", 59.7)
+    )
 
     # =========================================================================
     # 2. 공정 옵션 설정
@@ -98,7 +144,12 @@ class ServerConfig:
     # =========================================================================
     ros2_node_name: str = "factory_coordinator_web_bridge"
     ros2_vision_service: str = "/vision/detect_object"
+    ros2_vision_image_topic: str = "/vision/annotated/compressed"
     ros2_dobot_action: str = "/dobot/pick_place"
+    ros2_dobot_pose_topic: str = "/dobot/pose"
+    ros2_dobot_home_service: str = "/dobot/home"
+    ros2_dobot_suction_service: str = "/dobot/suction"
+    ros2_dobot_estop_service: str = "/dobot/emergency_stop"
     ros2_rail_action: str = "/rail/transfer"
     ros2_soarm_action: str = "/soarm/sort"
     ros2_turtlebot_action: str = "/turtlebot/deliver"

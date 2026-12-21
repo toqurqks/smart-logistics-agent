@@ -17,7 +17,11 @@ from adapters.mock_adapters import (
     MockTurtleBotAdapter,
     MockVisionAdapter,
 )
+from adapters.dobot_magician_adapter import DobotMagicianAdapter
+from adapters.realsense_vision_adapter import RealSenseVisionAdapter
 from adapters.ros2_adapters import (
+    INTERFACES_AVAILABLE,
+    ROS2_AVAILABLE,
     ROS2BridgeManager,
     ROS2DobotAdapter,
     ROS2RailAdapter,
@@ -29,6 +33,13 @@ from config import ServerConfig
 from models.schemas import MockSimulationConfig
 
 
+def _resolve_mode(raw: str) -> str:
+    mode = raw.strip().lower()
+    if mode == "auto":
+        return "ros2" if (ROS2_AVAILABLE and INTERFACES_AVAILABLE) else "mock"
+    return mode
+
+
 def create_adapter_bundle(
     cfg: ServerConfig,
     mock_runtime: MockRuntimeState | None = None,
@@ -36,11 +47,11 @@ def create_adapter_bundle(
     runtime = mock_runtime or MockRuntimeState(config=MockSimulationConfig())
 
     modes = {
-        "vision": cfg.mode_for("vision"),
-        "dobot": cfg.mode_for("dobot"),
-        "rail": cfg.mode_for("rail"),
-        "soarm": cfg.mode_for("soarm"),
-        "turtlebot": cfg.mode_for("turtlebot"),
+        "vision": _resolve_mode(cfg.mode_for("vision")),
+        "dobot": _resolve_mode(cfg.mode_for("dobot")),
+        "rail": _resolve_mode(cfg.mode_for("rail")),
+        "soarm": _resolve_mode(cfg.mode_for("soarm")),
+        "turtlebot": _resolve_mode(cfg.mode_for("turtlebot")),
     }
 
     bridge: ROS2BridgeManager | None = None
@@ -49,12 +60,26 @@ def create_adapter_bundle(
         bridge = ROS2BridgeManager(node_name=cfg.ros2_node_name)
         shutdown_hooks.append(bridge.shutdown)
 
-    vision = ROS2VisionAdapter(bridge) if modes["vision"] == "ros2" else MockVisionAdapter(runtime)  # type: ignore[arg-type]
-    dobot = ROS2DobotAdapter(bridge) if modes["dobot"] == "ros2" else MockDobotAdapter(runtime)  # type: ignore[arg-type]
-    rail = ROS2RailAdapter(bridge) if modes["rail"] == "ros2" else MockRailAdapter(runtime)  # type: ignore[arg-type]
-    soarm = ROS2SoArmAdapter(bridge) if modes["soarm"] == "ros2" else MockSoArmAdapter(runtime)  # type: ignore[arg-type]
+    if modes["vision"] == "ros2":
+        vision = ROS2VisionAdapter(bridge, cfg)  # type: ignore[arg-type]
+    elif modes["vision"] == "realsense":
+        vision = RealSenseVisionAdapter(cfg)
+        shutdown_hooks.append(vision.close)
+    else:
+        vision = MockVisionAdapter(runtime)
+
+    if modes["dobot"] == "ros2":
+        dobot = ROS2DobotAdapter(bridge, cfg)  # type: ignore[arg-type]
+    elif modes["dobot"] in {"magician", "serial"}:
+        dobot = DobotMagicianAdapter(cfg)
+        shutdown_hooks.append(dobot.close)
+    else:
+        dobot = MockDobotAdapter(runtime)
+
+    rail = ROS2RailAdapter(bridge, cfg) if modes["rail"] == "ros2" else MockRailAdapter(runtime)  # type: ignore[arg-type]
+    soarm = ROS2SoArmAdapter(bridge, cfg) if modes["soarm"] == "ros2" else MockSoArmAdapter(runtime)  # type: ignore[arg-type]
     turtlebot = (
-        ROS2TurtleBotAdapter(bridge) if modes["turtlebot"] == "ros2" else MockTurtleBotAdapter(runtime)  # type: ignore[arg-type]
+        ROS2TurtleBotAdapter(bridge, cfg) if modes["turtlebot"] == "ros2" else MockTurtleBotAdapter(runtime)  # type: ignore[arg-type]
     )
 
     bundle = AdapterBundle(

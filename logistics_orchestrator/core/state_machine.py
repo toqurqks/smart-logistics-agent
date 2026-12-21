@@ -24,7 +24,7 @@ from typing import Any
 
 from adapters.base import AdapterBundle
 from config import ServerConfig
-from core.calibration import IS_CALIBRATED, WorkspaceRangeError, camera_to_dobot, pose_m_to_dobot_mm
+from core.calibration import WorkspaceRangeError, camera_to_dobot, is_calibrated, pose_m_to_dobot_mm
 from models.schemas import (
     CoordinatorStatus,
     JobRecord,
@@ -148,12 +148,16 @@ class FactoryCoordinator:
     async def abort(self, reason: str = "사용자 비상 정지 요청") -> CoordinatorStatus:
         """진행 중인 공정을 즉시 취소하고 모든 장비에 정지 신호를 전송합니다."""
         async with self._lock:
+            self.last_error = reason
             task = self._task
             if task and not task.done():
                 task.cancel()
+                try:
+                    await asyncio.wait_for(asyncio.shield(task), timeout=1.0)
+                except (asyncio.CancelledError, asyncio.TimeoutError):
+                    pass
 
             await self._stop_all_devices()
-            self.last_error = reason
             await self._set_state(WorkflowState.ABORTED, f"비상 정지 완료: {reason}", level="WARN")
             return self.get_status()
 
@@ -229,14 +233,14 @@ class FactoryCoordinator:
                     ),
                 )
 
-                if not IS_CALIBRATED:
+                if not is_calibrated():
                     await self._emit_log(
                         "WARN",
                         WorkflowState.DETECTING.value,
                         "좌표 변환에 임시 더미 캘리브레이션 행렬(core/calibration.py)이 사용 중입니다.",
                     )
 
-                dobot_pick_pose = camera_to_dobot(vision_res.pose)
+                dobot_pick_pose = camera_to_dobot(vision_res.pose, include_hover_offset=True)
                 self.dobot_pose = dobot_pick_pose
                 mm = pose_m_to_dobot_mm(dobot_pick_pose)
                 await self._emit_log(

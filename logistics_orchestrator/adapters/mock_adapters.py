@@ -19,13 +19,18 @@ from adapters.base import (
     TurtleBotAdapter,
     VisionAdapter,
 )
-from core.calibration import pose_m_to_dobot_mm
+from core.calibration import WorkspaceRangeError, camera_to_dobot, pose_m_to_dobot_mm
 from models.schemas import (
+    DetectedObjectInfo,
     MockSimulationConfig,
     Pose3D,
     StepActionResult,
     TargetColor,
     VisionDetectResult,
+    VisionInspectionResponse,
+    VisionRuntimeConfig,
+    VisionRuntimeConfigUpdate,
+    utc_now_iso,
 )
 
 
@@ -57,6 +62,194 @@ class MockVisionAdapter(VisionAdapter):
 
     def __init__(self, runtime: MockRuntimeState) -> None:
         self.runtime = runtime
+        self._detector_mode: str = "hybrid"
+        self._roi_xyxy: list[int] | None = None
+        self._show_depth: bool = False
+
+    def _build_mock_objects(self, target_color: TargetColor) -> list[DetectedObjectInfo]:
+        cfg = self.runtime.config
+        if cfg.fail_stage == "DETECTING":
+            return []
+
+        specs: list[tuple[str, str, float, float, float, list[int]]] = []
+        if target_color in {TargetColor.ALL, TargetColor.RED}:
+            specs.append(
+                (
+                    "red_block",
+                    "RED",
+                    cfg.override_camera_x,
+                    cfg.override_camera_y,
+                    cfg.override_camera_z,
+                    [260, 170, 330, 240],
+                )
+            )
+        if target_color in {TargetColor.ALL, TargetColor.BLUE}:
+            bx = cfg.override_camera_x if target_color == TargetColor.BLUE else round(cfg.override_camera_x - 0.06, 4)
+            by = cfg.override_camera_y if target_color == TargetColor.BLUE else round(cfg.override_camera_y + 0.04, 4)
+            specs.append(
+                (
+                    "blue_block",
+                    "BLUE",
+                    bx,
+                    by,
+                    cfg.override_camera_z,
+                    [360, 240, 430, 310],
+                )
+            )
+
+        objects: list[DetectedObjectInfo] = []
+        for cls_name, color_lbl, cx, cy, cz, bbox in specs:
+            cam_pose = Pose3D(
+                x=cx,
+                y=cy,
+                z=cz,
+                roll=0.0,
+                pitch=0.0,
+                yaw=0.0,
+                frame_id="camera_color_optical_frame",
+            )
+            in_ws = True
+            warn = None
+            try:
+                dob_pose = camera_to_dobot(cam_pose, enforce_workspace_limits=True)
+            except WorkspaceRangeError as exc:
+                in_ws = False
+                warn = str(exc)
+                dob_pose = camera_to_dobot(cam_pose, enforce_workspace_limits=False)
+
+            objects.append(
+                DetectedObjectInfo(
+                    class_name=cls_name,
+                    color_label=color_lbl,
+                    confidence=0.97 if color_lbl == "RED" else 0.94,
+                    bbox_xyxy=bbox,
+                    center_px=[(bbox[0] + bbox[2]) // 2, (bbox[1] + bbox[3]) // 2],
+                    camera_pose=cam_pose,
+                    dobot_pose=dob_pose,
+                    dobot_pose_mm=pose_m_to_dobot_mm(dob_pose),
+                    in_workspace=in_ws,
+                    workspace_warning=warn,
+                    source="mock",
+                    valid_depth_pixels=121,
+                )
+            )
+        return objects
+
+    async def inspect_scene(
+        self,
+        target_color: TargetColor = TargetColor.ALL,
+        *,
+        refresh: bool = True,
+    ) -> VisionInspectionResponse:
+        objs = self._build_mock_objects(target_color)
+        return VisionInspectionResponse(
+            adapter_mode=self.mode,
+            target_color=target_color.value,
+            detector_mode=self._detector_mode,
+            roi_xyxy=self._roi_xyxy,
+            count=len(objs),
+            objects=objs,
+            captured_at=utc_now_iso(),
+            message=(
+                f"[Mock Vision] 가상 시야 내 {len(objs)}개 물체 탐지됨"
+                if objs
+                else "[Mock Vision] 강제 실패(DETECTING) 설정으로 탐지 물체 없음"
+            ),
+        )
+
+    async def get_snapshot_jpeg(
+        self,
+        target_color: TargetColor = TargetColor.ALL,
+        *,
+        refresh: bool = True,
+        show_depth: bool | None = None,
+    ) -> bytes | None:
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:
+            return None
+
+        canvas = np.full((480, 640, 3), (24, 34, 54), dtype=np.uint8)
+        # 가상 작업 매트 격자
+        for gx in range(40, 640, 40):
+            cv2.line(canvas, (gx, 32), (gx, 479), (38, 52, 78), 1)
+        for gy in range(40, 480, 40):
+            cv2.line(canvas, (0, gy), (639, gy), (38, 52, 78), 1)
+
+        if self._roi_xyxy and len(self._roi_xyxy) == 4:
+            x1, y1, x2, y2 = self._roi_xyxy
+            cv2.rectangle(canvas, (x1, y1), (x2, y2), (0, 220, 120), 2)
+            cv2.putText(canvas, "ROI", (x1 + 6, max(48, y1 + 18)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 220, 120), 1)
+
+        objs = self._build_mock_objects(target_color)
+        for obj in objs:
+            x1, y1, x2, y2 = obj.bbox_xyxy
+            bgr = (55, 65, 235) if obj.color_label == "RED" else (235, 130, 55)
+            cv2.rectangle(canvas, (x1, y1), (x2, y2), bgr, -1)
+            cv2.rectangle(canvas, (x1, y1), (x2, y2), (255, 255, 255), 2)
+            cx, cy = obj.center_px
+            cv2.circle(canvas, (cx, cy), 4, (0, 255, 0), -1)
+            cv2.putText(
+                canvas,
+                f"[{obj.color_label}] {obj.class_name} {obj.confidence:.2f}",
+                (max(8, x1 - 10), max(46, y1 - 8)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (255, 255, 255),
+                1,
+                cv2.LINE_AA,
+            )
+            p = obj.camera_pose
+            cv2.putText(
+                canvas,
+                f"X:{p.x:+.3f} Y:{p.y:+.3f} Z:{p.z:.3f}m",
+                (max(8, x1 - 10), min(470, y2 + 18)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.46,
+                (167, 243, 208),
+                1,
+                cv2.LINE_AA,
+            )
+
+        cv2.rectangle(canvas, (0, 0), (640, 28), (12, 18, 32), -1)
+        cv2.putText(
+            canvas,
+            f"MOCK CAMERA PREVIEW | Target:{target_color.value} | Detected:{len(objs)}",
+            (10, 19),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.5,
+            (180, 220, 255),
+            1,
+            cv2.LINE_AA,
+        )
+        ok, buf = cv2.imencode(".jpg", canvas, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+        return bytes(buf.tobytes()) if ok else None
+
+    def get_vision_config(self) -> VisionRuntimeConfig:
+        return VisionRuntimeConfig(
+            adapter_mode=self.mode,
+            detector_mode=self._detector_mode,
+            roi_xyxy=self._roi_xyxy,
+            show_depth=self._show_depth,
+        )
+
+    def update_vision_config(self, update: VisionRuntimeConfigUpdate) -> VisionRuntimeConfig:
+        if update.detector_mode is not None:
+            mode = update.detector_mode.strip().lower()
+            if mode not in {"hybrid", "hsv", "yolo"}:
+                raise ValueError(f"지원하지 않는 detector_mode입니다: {update.detector_mode}")
+            self._detector_mode = mode
+        if update.roi_xyxy is not None:
+            if len(update.roi_xyxy) == 0:
+                self._roi_xyxy = None
+            elif len(update.roi_xyxy) == 4 and update.roi_xyxy[2] > update.roi_xyxy[0] and update.roi_xyxy[3] > update.roi_xyxy[1]:
+                self._roi_xyxy = [int(v) for v in update.roi_xyxy]
+            else:
+                raise ValueError("roi_xyxy는 [x1, y1, x2, y2] (x2>x1, y2>y1) 또는 빈 리스트 []여야 합니다.")
+        if update.show_depth is not None:
+            self._show_depth = bool(update.show_depth)
+        return self.get_vision_config()
 
     async def detect_object(
         self,
@@ -106,9 +299,61 @@ class MockDobotAdapter(DobotAdapter):
 
     def __init__(self, runtime: MockRuntimeState) -> None:
         self.runtime = runtime
+        self._mock_pose: dict[str, float] = {
+            "x_mm": 200.0,
+            "y_mm": 0.0,
+            "z_mm": 80.0,
+            "r_deg": 0.0,
+            "j1_deg": 0.0,
+            "j2_deg": 25.0,
+            "j3_deg": 45.0,
+            "j4_deg": 0.0,
+        }
+        self._suction_active: bool = False
 
     async def is_ready(self) -> bool:
         return True
+
+    async def get_current_pose(self) -> dict[str, object]:
+        return {
+            "connected": True,
+            "mode": self.mode,
+            "port": "mock://dobot",
+            **self._mock_pose,
+        }
+
+    async def set_suction(self, active: bool) -> dict[str, object]:
+        self._suction_active = active
+        return {"ok": True, "tool": "suction", "active": active}
+
+    async def home(self) -> dict[str, object]:
+        self._mock_pose.update({"x_mm": 200.0, "y_mm": 0.0, "z_mm": 80.0, "r_deg": 0.0})
+        return {"ok": True, "message": "[Mock Dobot] 홈 복귀 완료", "pose": await self.get_current_pose()}
+
+    async def execute_waypoints(
+        self,
+        waypoints: list[dict[str, object]],
+        on_feedback: FeedbackCallback | None = None,
+    ) -> StepActionResult:
+        cfg = self.runtime.config
+        delay = max(0.02, cfg.step_delay_sec / max(1, len(waypoints)))
+        for wp in waypoints:
+            if on_feedback:
+                await on_feedback(f"[Mock Dobot] {wp.get('name')}: {wp.get('command')}")
+            if wp.get("motion") in {"MoveJ", "MoveL"}:
+                self._mock_pose["x_mm"] = float(wp["x_mm"])  # type: ignore[arg-type]
+                self._mock_pose["y_mm"] = float(wp["y_mm"])  # type: ignore[arg-type]
+                self._mock_pose["z_mm"] = float(wp["z_mm"])  # type: ignore[arg-type]
+                self._mock_pose["r_deg"] = float(wp.get("r_deg", 0.0))  # type: ignore[arg-type]
+            elif wp.get("motion") == "IO_WAIT":
+                self._suction_active = bool(wp.get("suction", False))
+            await asyncio.sleep(delay)
+        return StepActionResult(
+            success=True,
+            stage="DOBOT_PICK_PLACE",
+            message=f"[Mock Dobot] MoveJ/MoveL {len(waypoints)}단계 시뮬레이션 완료",
+            details={"executed_steps": len(waypoints), "final_pose": await self.get_current_pose()},
+        )
 
     async def pick_and_place(
         self,

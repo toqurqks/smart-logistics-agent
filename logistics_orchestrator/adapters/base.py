@@ -12,7 +12,16 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from models.schemas import Pose3D, StepActionResult, TargetColor, VisionDetectResult
+from models.schemas import (
+    DetectedObjectInfo,
+    Pose3D,
+    StepActionResult,
+    TargetColor,
+    VisionDetectResult,
+    VisionInspectionResponse,
+    VisionRuntimeConfig,
+    VisionRuntimeConfigUpdate,
+)
 
 FeedbackCallback = Callable[[str], Awaitable[None]]
 
@@ -29,6 +38,40 @@ class VisionAdapter(ABC):
         on_feedback: FeedbackCallback | None = None,
     ) -> VisionDetectResult:
         """물체 감지 요청 (`/vision/detect_object` Service 대응)."""
+
+    async def inspect_scene(
+        self,
+        target_color: TargetColor = TargetColor.ALL,
+        *,
+        refresh: bool = True,
+    ) -> VisionInspectionResponse:
+        """웹 대시보드용 현재 시야 내 탐지 물체 목록 조회."""
+        return VisionInspectionResponse(
+            adapter_mode=self.mode,
+            target_color=target_color.value,
+            count=0,
+            objects=[],
+            message=f"{self.mode} 어댑터는 실시간 씬 조회를 지원하지 않습니다.",
+        )
+
+    async def get_snapshot_jpeg(
+        self,
+        target_color: TargetColor = TargetColor.ALL,
+        *,
+        refresh: bool = True,
+        show_depth: bool | None = None,
+    ) -> bytes | None:
+        """웹 대시보드용 탐지 오버레이 JPEG 이미지 반환."""
+        return None
+
+    def get_vision_config(self) -> VisionRuntimeConfig:
+        return VisionRuntimeConfig(adapter_mode=self.mode)
+
+    def update_vision_config(self, update: VisionRuntimeConfigUpdate) -> VisionRuntimeConfig:
+        return self.get_vision_config()
+
+    def close(self) -> None:
+        return None
 
 
 class DobotAdapter(ABC):
@@ -53,6 +96,29 @@ class DobotAdapter(ABC):
     @abstractmethod
     async def emergency_stop(self) -> None:
         """비상 정지 / 진행 중 Action 취소."""
+
+    async def get_current_pose(self) -> dict[str, object]:
+        """현재 Dobot 엔드이펙터 좌표 조회 (캘리브레이션 티칭 및 모니터링용)."""
+        raise NotImplementedError(f"{self.mode} 어댑터는 실시간 좌표 조회를 지원하지 않습니다.")
+
+    async def execute_waypoints(
+        self,
+        waypoints: list[dict[str, object]],
+        on_feedback: FeedbackCallback | None = None,
+    ) -> StepActionResult:
+        """MoveJ / MoveL 웨이포인트 시퀀스 직접 실행."""
+        raise NotImplementedError(f"{self.mode} 어댑터는 웨이포인트 직접 실행을 지원하지 않습니다.")
+
+    async def set_suction(self, active: bool) -> dict[str, object]:
+        """흡착컵/그리퍼 수동 ON/OFF."""
+        raise NotImplementedError(f"{self.mode} 어댑터는 수동 엔드이펙터 제어를 지원하지 않습니다.")
+
+    async def home(self) -> dict[str, object]:
+        """Dobot 홈(원점 복귀)."""
+        raise NotImplementedError(f"{self.mode} 어댑터는 홈 복귀를 지원하지 않습니다.")
+
+    def close(self) -> None:
+        return None
 
 
 class RailAdapter(ABC):
