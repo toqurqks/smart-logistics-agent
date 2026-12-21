@@ -109,6 +109,26 @@ def _get_coordinator(request: Request) -> FactoryCoordinator:
     return request.app.state.coordinator
 
 
+def _ensure_no_active_workflow(coordinator: FactoryCoordinator) -> None:
+    """전체 공정이 실행 중일 때 Dobot 수동 직접 제어가 충돌하지 않도록 409 차단합니다."""
+    if coordinator._task is not None and not coordinator._task.done():
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"현재 공정({coordinator.active_job_id}, 단계: {coordinator.state.value})이 실행 중입니다. "
+                "완료 또는 비상 정지 후 수동 Dobot 제어를 실행하세요."
+            ),
+        )
+
+
+def _get_dobot_direct_lock(request: Request) -> asyncio.Lock:
+    lock = getattr(request.app.state, "dobot_direct_lock", None)
+    if lock is None:
+        lock = asyncio.Lock()
+        request.app.state.dobot_direct_lock = lock
+    return lock
+
+
 # =============================================================================
 # 1. 외부 Whisper + LLM JSON 수신 엔드포인트 ([TODO: TEAM_INTEGRATION])
 # =============================================================================
@@ -546,14 +566,19 @@ async def get_dobot_pose(request: Request) -> DobotPoseResponse:
 )
 async def home_dobot(request: Request) -> dict:
     coordinator = _get_coordinator(request)
+    _ensure_no_active_workflow(coordinator)
     dobot = request.app.state.adapters.dobot
-    try:
-        await coordinator._emit_log("INFO", "DOBOT", "Dobot Magician 홈(원점 복귀) 실행 중...")
-        res = await dobot.home()
-        await coordinator._emit_log("SUCCESS", "DOBOT", "Dobot Magician 홈 복귀 완료")
-        return res
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Dobot 홈 복귀 실패: {exc}") from exc
+    lock = _get_dobot_direct_lock(request)
+    if lock.locked():
+        raise HTTPException(status_code=409, detail="다른 Dobot 직접 제어 명령이 실행 중입니다.")
+    async with lock:
+        try:
+            await coordinator._emit_log("INFO", "DOBOT", "Dobot Magician 홈(원점 복귀) 실행 중...")
+            res = await dobot.home()
+            await coordinator._emit_log("SUCCESS", "DOBOT", "Dobot Magician 홈 복귀 완료")
+            return res
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Dobot 홈 복귀 실패: {exc}") from exc
 
 
 @router.post(
@@ -562,13 +587,18 @@ async def home_dobot(request: Request) -> dict:
 )
 async def control_dobot_suction(body: DobotSuctionRequest, request: Request) -> dict:
     coordinator = _get_coordinator(request)
+    _ensure_no_active_workflow(coordinator)
     dobot = request.app.state.adapters.dobot
-    try:
-        res = await dobot.set_suction(body.active)
-        await coordinator._emit_log("INFO", "DOBOT", f"Dobot 엔드이펙터 수동 제어: {'ON' if body.active else 'OFF'}")
-        return res
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Dobot 흡착 제어 실패: {exc}") from exc
+    lock = _get_dobot_direct_lock(request)
+    if lock.locked():
+        raise HTTPException(status_code=409, detail="다른 Dobot 직접 제어 명령이 실행 중입니다.")
+    async with lock:
+        try:
+            res = await dobot.set_suction(body.active)
+            await coordinator._emit_log("INFO", "DOBOT", f"Dobot 엔드이펙터 수동 제어: {'ON' if body.active else 'OFF'}")
+            return res
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Dobot 흡착 제어 실패: {exc}") from exc
 
 
 @router.post(
@@ -577,6 +607,8 @@ async def control_dobot_suction(body: DobotSuctionRequest, request: Request) -> 
     summary="지시된 블록 탐지 -> 좌표 변환 -> Dobot Magician 실제 MoveJ/MoveL 이동 실행",
 )
 async def execute_dobot_pick(body: DobotExecutePickRequest, request: Request) -> DobotExecutePickResponse:
+    coordinator = _get_coordinator(request)
+    _ensure_no_active_workflow(coordinator)
     mode = body.execution_mode.strip().lower()
     if mode not in {"hover_only", "pick_only", "pick_and_place"}:
         raise HTTPException(
@@ -584,67 +616,87 @@ async def execute_dobot_pick(body: DobotExecutePickRequest, request: Request) ->
             detail="execution_mode는 hover_only, pick_only, pick_and_place 중 하나여야 합니다.",
         )
 
-    plan_req = DobotPickPlanRequest(
-        target_color=body.target_color,
-        hover_test_offset_mm=body.hover_test_offset_mm,
-        include_place_sequence=(mode == "pick_and_place"),
-        use_stable_detection=body.use_stable_detection,
-    )
-    plan_res = await plan_dobot_pick(plan_req, request)
+    lock = _get_dobot_direct_lock(request)
+    if lock.locked():
+        raise HTTPException(status_code=409, detail="다른 Dobot 이동 명령이 이미 실행 중입니다.")
 
-    if not plan_res.detected:
+    async with lock:
+        plan_req = DobotPickPlanRequest(
+            target_color=body.target_color,
+            hover_test_offset_mm=body.hover_test_offset_mm,
+            include_place_sequence=(mode == "pick_and_place"),
+            use_stable_detection=body.use_stable_detection,
+        )
+        plan_res = await plan_dobot_pick(plan_req, request)
+
+        if not plan_res.detected:
+            return DobotExecutePickResponse(
+                success=False,
+                execution_mode=mode,
+                plan=plan_res,
+                executed_steps=0,
+                message=plan_res.message,
+            )
+
+        if not plan_res.in_workspace:
+            raise HTTPException(
+                status_code=400,
+                detail="변환된 Dobot 좌표가 안전 작업 영역을 벗어나 실행을 차단했습니다: " + "; ".join(plan_res.warnings),
+            )
+        if not plan_res.is_calibrated and not body.allow_uncalibrated:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "아직 Hand-Eye 캘리브레이션이 완료되지 않아 안전상 실기기 이동을 차단했습니다. "
+                    "먼저 4~6점 캘리브레이션을 완료하세요."
+                ),
+            )
+
+        all_wps = [w.model_dump() for w in plan_res.waypoints]
+        if mode == "hover_only":
+            # 위치 검증용: APPROACH_PICK(MoveJ) -> DESCEND_PICK(MoveL)만 수행 (흡착 OFF)
+            exec_wps = [w for w in all_wps if w["name"] in {"APPROACH_PICK", "DESCEND_PICK"}]
+        elif mode == "pick_only":
+            exec_wps = [w for w in all_wps if w["name"] in {"APPROACH_PICK", "DESCEND_PICK", "GRASP_ON", "RETRACT_PICK"}]
+        else:
+            exec_wps = all_wps
+
+        dobot = request.app.state.adapters.dobot
+        await coordinator._emit_log(
+            "INFO",
+            "DOBOT",
+            f"[{plan_res.color_label}] Dobot MoveJ/MoveL 이동 시작 (모드: {mode}, {len(exec_wps)}단계)...",
+        )
+        try:
+            step_res = await asyncio.wait_for(
+                dobot.execute_waypoints(
+                    exec_wps,
+                    on_feedback=lambda m: coordinator._emit_log("INFO", "DOBOT", m),
+                ),
+                timeout=coordinator.cfg.timeout_dobot_sec,
+            )
+        except asyncio.TimeoutError:
+            await dobot.emergency_stop()
+            msg = f"Dobot 직접 이동 타임아웃 ({coordinator.cfg.timeout_dobot_sec:.0f}초 초과) — 비상 정지 전송 완료"
+            await coordinator._emit_log("ERROR", "DOBOT", msg)
+            return DobotExecutePickResponse(
+                success=False,
+                execution_mode=mode,
+                plan=plan_res,
+                executed_steps=0,
+                message=msg,
+            )
+
+        level = "SUCCESS" if step_res.success else "ERROR"
+        await coordinator._emit_log(level, "DOBOT", step_res.message)
+
         return DobotExecutePickResponse(
-            success=False,
+            success=step_res.success,
             execution_mode=mode,
             plan=plan_res,
-            executed_steps=0,
-            message=plan_res.message,
+            executed_steps=len(exec_wps) if step_res.success else 0,
+            message=step_res.message,
         )
-
-    if not plan_res.in_workspace:
-        raise HTTPException(
-            status_code=400,
-            detail="변환된 Dobot 좌표가 안전 작업 영역을 벗어나 실행을 차단했습니다: " + "; ".join(plan_res.warnings),
-        )
-    if not plan_res.is_calibrated and not body.allow_uncalibrated:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                "아직 Hand-Eye 캘리브레이션이 완료되지 않아 안전상 실기기 이동을 차단했습니다. "
-                "먼저 4~6점 캘리브레이션을 완료하세요."
-            ),
-        )
-
-    all_wps = [w.model_dump() for w in plan_res.waypoints]
-    if mode == "hover_only":
-        # 위치 검증용: APPROACH_PICK(MoveJ) -> DESCEND_PICK(MoveL)만 수행 (흡착 OFF)
-        exec_wps = [w for w in all_wps if w["name"] in {"APPROACH_PICK", "DESCEND_PICK"}]
-    elif mode == "pick_only":
-        exec_wps = [w for w in all_wps if w["name"] in {"APPROACH_PICK", "DESCEND_PICK", "GRASP_ON", "RETRACT_PICK"}]
-    else:
-        exec_wps = all_wps
-
-    coordinator = _get_coordinator(request)
-    dobot = request.app.state.adapters.dobot
-    await coordinator._emit_log(
-        "INFO",
-        "DOBOT",
-        f"[{plan_res.color_label}] Dobot MoveJ/MoveL 이동 시작 (모드: {mode}, {len(exec_wps)}단계)...",
-    )
-    step_res = await dobot.execute_waypoints(
-        exec_wps,
-        on_feedback=lambda m: coordinator._emit_log("INFO", "DOBOT", m),
-    )
-    level = "SUCCESS" if step_res.success else "ERROR"
-    await coordinator._emit_log(level, "DOBOT", step_res.message)
-
-    return DobotExecutePickResponse(
-        success=step_res.success,
-        execution_mode=mode,
-        plan=plan_res,
-        executed_steps=len(exec_wps) if step_res.success else 0,
-        message=step_res.message,
-    )
 
 
 # =============================================================================

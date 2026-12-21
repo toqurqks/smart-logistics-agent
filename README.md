@@ -44,7 +44,7 @@
 | **Robot / ROS** | `ROS 2 (Humble)` `Python` `Dobot` `SO-ARM (LeRobot)` `TurtleBot3` `Nav2` `SLAM` |
 | **Communication** | `ROS 2 Action` `ROS 2 Service` `ROS 2 Topic` `USB Serial` `TCP Server/Client` |
 | **Mechanical / Sim** | `Onshape` `3D Printing (STL)` `RoboDK` `RViz2` |
-| **Frontend / Backend** | `Vue.js` `Pinia` `ROSLIB` `Django` `Django REST Framework` `SQLite` |
+| **Frontend / Backend** | `FastAPI` `Uvicorn` `WebSocket` `Vanilla HTML/CSS/JS` `Pydantic` |
 
 ---
 
@@ -80,15 +80,18 @@ source install/setup.bash
 
 ### 2) 노드 실행 (예시)
 ```bash
-# 중앙 로봇 제어 서버 실행
-ros2 run logistics_orchestrator orchestrator_node
+# 터미널 1: 비전 서비스 노드 (RealSense D435i + YOLO/HSV)
+ros2 run logistics_vision vision_node --ros-args -p detector_mode:=hybrid -p device:=cpu
 
-# 각 하드웨어 Action 서버 실행 (개별 터미널)
-ros2 run logistics_vision vision_node
-ros2 run logistics_dobot dobot_action_server
-ros2 run logistics_conveyor conveyor_action_server
-ros2 run logistics_soarm soarm_action_server
-ros2 run logistics_turtlebot turtlebot_action_server
+# 터미널 2: Dobot Magician Action 서버 (하드웨어 없을 때 -p mock_mode:=true)
+ros2 run logistics_dobot dobot_action_server --ros-args -p port:=/dev/ttyACM0 -p approach_height_mm:=85.0
+
+# 터미널 3 (선택): 컨베이어/SO-ARM/TurtleBot 실기기 연동 전 ROS 2 더미 Action 서버
+python3 scripts/mock_ros2_downstream_nodes.py
+
+# 터미널 4: 중앙 관제 웹 서버 (FastAPI + rclpy 브릿지, http://localhost:8000/)
+VISION_MODE=ros2 DOBOT_MODE=ros2 RAIL_MODE=ros2 SOARM_MODE=ros2 TURTLEBOT_MODE=ros2 \
+  ./scripts/run_ros2_orchestrator.sh
 ```
 
 ---

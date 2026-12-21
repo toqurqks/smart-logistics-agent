@@ -9,10 +9,10 @@
 
 | 우선순위 | 파일 경로 | 채워야 할 내용 |
 |---|---|---|
-| 1 | `logistics_orchestrator/tools/calibrate_tool.py`<br>`logistics_orchestrator/core/calibration.py` | 현장에서 4~6개 기준점 CSV 기록 → `python tools/calibrate_tool.py --csv <파일>.csv`로 행렬 자동 계산 → 출력된 `T_CAMERA_TO_DOBOT`을 `core/calibration.py`에 붙여넣기 후 `IS_CALIBRATED = True` 변경 |
+| 1 | `logistics_orchestrator/core/calibration_data.json` | 5점 실측 Hand-Eye 캘리브레이션 반영 완료 (RMSE 2.423 mm). 카메라/Dobot 위치 변경 시 웹 대시보드 `로봇 · 보정` 탭에서 재측정 |
 | 2 | `logistics_orchestrator/config.py` | Dobot이 물체를 내려놓을 컨베이어 레일 시작점 실측 좌표(`rail_drop_pose_m`) 입력 |
-| 3 | `logistics_interfaces/` | Ubuntu ROS 2 워크스페이스에서 `colcon build --packages-select logistics_interfaces && source install/setup.bash` 실행 |
-| 4 | `logistics_orchestrator/adapters/ros2_adapters.py` | `logistics_interfaces` import 및 `ROS2VisionAdapter`, `ROS2DobotAdapter`, `ROS2RailAdapter` 주석 해제 |
+| 3 | `logistics_interfaces/`, `logistics_vision/`, `logistics_dobot/` | Ubuntu ROS 2 워크스페이스에서 `colcon build --packages-select logistics_interfaces logistics_vision logistics_dobot && source install/setup.bash` 실행 |
+| 4 | `scripts/mock_ros2_downstream_nodes.py` | 컨베이어/SO-ARM/TurtleBot 실기기 연동 전 ROS 2 전체 6단계 통신 통합 검증 시 실행 |
 
 ---
 
@@ -31,10 +31,8 @@
 
 ### A. 전체 장비를 ROS 2로 전환
 ```bash
-source /opt/ros/humble/setup.bash
-source ~/ros2_ws/install/setup.bash
-cd logistics_orchestrator
-ADAPTER_MODE=ros2 uvicorn main:app --host 0.0.0.0 --port 8000
+./scripts/run_ros2_orchestrator.sh
+# (기본 ADAPTER_MODE=ros2, 내부적으로 /opt/ros/humble 및 워크스페이스 install/setup.bash 자동 소싱)
 ```
 
 ### B. 준비된 장비부터 하나씩 점진적으로 전환 (현장 통합 권장)

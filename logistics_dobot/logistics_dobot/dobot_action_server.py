@@ -60,6 +60,8 @@ class LogisticsDobotActionServer(Node):
         self.z_max_mm = float(self.get_parameter("z_max_mm").value)
 
         self._lock = threading.Lock()
+        self._goal_busy_lock = threading.Lock()
+        self._goal_active = False
         self._cancel_requested = threading.Event()
         self._mock_pose = DobotPose(
             x_mm=180.0,
@@ -118,6 +120,11 @@ class LogisticsDobotActionServer(Node):
         )
 
     def _goal_callback(self, _goal_request: Any) -> GoalResponse:
+        with self._goal_busy_lock:
+            if self._goal_active:
+                self.get_logger().warn("이미 실행 중인 Dobot Action이 있어 중복 Goal을 거절합니다.")
+                return GoalResponse.REJECT
+            self._goal_active = True
         return GoalResponse.ACCEPT
 
     def _cancel_callback(self, _goal_handle: Any) -> CancelResponse:
@@ -200,74 +207,112 @@ class LogisticsDobotActionServer(Node):
         place_z = float(goal.place_pose.pose.position.z) * 1000.0
         place_r = _yaw_deg_from_quat(goal.place_pose.pose.orientation)
 
-        pick_above_z = min(pick_z + self.approach_height_mm, self.z_max_mm)
-        place_above_z = min(place_z + self.approach_height_mm, self.z_max_mm)
+        # 런타임 파라미터 변경(`ros2 param set`)을 즉시 반영
+        approach_height_mm = float(self.get_parameter("approach_height_mm").value)
+        z_max_mm = float(self.get_parameter("z_max_mm").value)
+
+        pick_above_z = min(pick_z + approach_height_mm, z_max_mm)
+        place_above_z = min(place_z + approach_height_mm, z_max_mm)
+
+        # job_id 접두사로 안전 단계 실행 모드 구분 (DobotPickPlace.action 스키마 호환 유지)
+        raw_job_id = str(getattr(goal, "job_id", "") or "")
+        if raw_job_id.startswith("hover_only:"):
+            exec_mode = "hover_only"
+        elif raw_job_id.startswith("pick_only:"):
+            exec_mode = "pick_only"
+        else:
+            exec_mode = "pick_and_place"
 
         def _pub_fb(phase: str, progress: float) -> None:
             fb.phase = phase
             fb.progress = float(progress)
             goal_handle.publish_feedback(fb)
 
-        self._cancel_requested.clear()
-        with self._lock:
-            try:
-                if not self.mock_mode and self.driver is not None:
-                    self.driver.clear_alarms()
+        try:
+            with self._lock:
+                self._cancel_requested.clear()
+                try:
+                    if not self.mock_mode and self.driver is not None:
+                        self.driver.clear_alarms()
 
-                # 안전 선상승 (바구니 테두리 회피)
-                cur = self._get_current_pose()
-                if cur.z_mm < pick_above_z - 3.0:
-                    _pub_fb("PRE_LIFT", 0.08)
-                    self._move(PTPMode.MOVL_XYZ, cur.x_mm, cur.y_mm, pick_above_z, cur.r_deg)
+                    # 안전 선상승 (바구니 테두리 회피)
+                    cur = self._get_current_pose()
+                    if cur.z_mm < pick_above_z - 3.0:
+                        _pub_fb("PRE_LIFT", 0.08)
+                        self._move(PTPMode.MOVL_XYZ, cur.x_mm, cur.y_mm, pick_above_z, cur.r_deg)
 
-                _pub_fb("APPROACH_PICK", 0.2)
-                self._move(PTPMode.MOVJ_XYZ, pick_x, pick_y, pick_above_z, pick_r)
+                    _pub_fb("APPROACH_PICK", 0.2 if exec_mode == "pick_and_place" else 0.45)
+                    self._move(PTPMode.MOVJ_XYZ, pick_x, pick_y, pick_above_z, pick_r)
 
-                _pub_fb("DESCEND_PICK", 0.35)
-                self._move(PTPMode.MOVL_XYZ, pick_x, pick_y, pick_z, pick_r)
+                    _pub_fb("DESCEND_PICK", 0.35 if exec_mode == "pick_and_place" else (1.0 if exec_mode == "hover_only" else 0.65))
+                    self._move(PTPMode.MOVL_XYZ, pick_x, pick_y, pick_z, pick_r)
 
-                _pub_fb("GRASPING", 0.48)
-                self._set_tool(True)
+                    if exec_mode == "hover_only":
+                        goal_handle.succeed()
+                        result.success = True
+                        result.message = (
+                            f"[Dobot {'MOCK' if self.mock_mode else 'Magician'}] "
+                            f"Hover 위치확인 완료 ({pick_x:.1f},{pick_y:.1f},{pick_z:.1f}) mm (흡착 OFF)"
+                        )
+                        self.get_logger().info(result.message)
+                        return result
 
-                _pub_fb("RETRACT_PICK", 0.60)
-                self._move(PTPMode.MOVL_XYZ, pick_x, pick_y, pick_above_z, pick_r)
+                    _pub_fb("GRASPING", 0.48 if exec_mode == "pick_and_place" else 0.80)
+                    self._set_tool(True)
 
-                _pub_fb("APPROACH_PLACE", 0.72)
-                self._move(PTPMode.MOVJ_XYZ, place_x, place_y, place_above_z, place_r)
+                    _pub_fb("RETRACT_PICK", 0.60 if exec_mode == "pick_and_place" else 1.0)
+                    self._move(PTPMode.MOVL_XYZ, pick_x, pick_y, pick_above_z, pick_r)
 
-                _pub_fb("DESCEND_PLACE", 0.84)
-                self._move(PTPMode.MOVL_XYZ, place_x, place_y, place_z, place_r)
+                    if exec_mode == "pick_only":
+                        goal_handle.succeed()
+                        result.success = True
+                        result.message = (
+                            f"[Dobot {'MOCK' if self.mock_mode else 'Magician'}] "
+                            f"Pick-only 파지·상승 완료 ({pick_x:.1f},{pick_y:.1f},{pick_z:.1f}) mm"
+                        )
+                        self.get_logger().info(result.message)
+                        return result
 
-                _pub_fb("RELEASING", 0.92)
-                self._set_tool(False)
+                    _pub_fb("APPROACH_PLACE", 0.72)
+                    self._move(PTPMode.MOVJ_XYZ, place_x, place_y, place_above_z, place_r)
 
-                _pub_fb("RETRACT_PLACE", 1.0)
-                self._move(PTPMode.MOVL_XYZ, place_x, place_y, place_above_z, place_r)
+                    _pub_fb("DESCEND_PLACE", 0.84)
+                    self._move(PTPMode.MOVL_XYZ, place_x, place_y, place_z, place_r)
 
-                goal_handle.succeed()
-                result.success = True
-                result.message = (
-                    f"[Dobot {'MOCK' if self.mock_mode else 'Magician'}] "
-                    f"Pick({pick_x:.1f},{pick_y:.1f},{pick_z:.1f}) -> "
-                    f"Place({place_x:.1f},{place_y:.1f},{place_z:.1f}) mm 완료"
-                )
-                self.get_logger().info(result.message)
-                return result
-            except InterruptedError as exc:
-                goal_handle.canceled()
-                result.success = False
-                result.message = str(exc)
-                return result
-            except Exception as exc:
-                goal_handle.abort()
-                result.success = False
-                result.message = f"Dobot 실행 오류: {exc}"
-                self.get_logger().error(result.message)
-                return result
+                    _pub_fb("RELEASING", 0.92)
+                    self._set_tool(False)
+
+                    _pub_fb("RETRACT_PLACE", 1.0)
+                    self._move(PTPMode.MOVL_XYZ, place_x, place_y, place_above_z, place_r)
+
+                    goal_handle.succeed()
+                    result.success = True
+                    result.message = (
+                        f"[Dobot {'MOCK' if self.mock_mode else 'Magician'}] "
+                        f"Pick({pick_x:.1f},{pick_y:.1f},{pick_z:.1f}) -> "
+                        f"Place({place_x:.1f},{place_y:.1f},{place_z:.1f}) mm 완료"
+                    )
+                    self.get_logger().info(result.message)
+                    return result
+                except InterruptedError as exc:
+                    goal_handle.canceled()
+                    result.success = False
+                    result.message = str(exc)
+                    return result
+                except Exception as exc:
+                    goal_handle.abort()
+                    result.success = False
+                    result.message = f"Dobot 실행 오류: {exc}"
+                    self.get_logger().error(result.message)
+                    return result
+        finally:
+            with self._goal_busy_lock:
+                self._goal_active = False
 
     def _handle_home(self, _req: Any, res: Any) -> Any:
         try:
             with self._lock:
+                self._cancel_requested.clear()
                 if self.mock_mode or self.driver is None:
                     self._mock_pose = DobotPose(200.0, 0.0, 120.0, 0.0, 0.0, 0.0, 0.0, 0.0)
                     res.success = True
@@ -284,6 +329,7 @@ class LogisticsDobotActionServer(Node):
     def _handle_suction(self, req: Any, res: Any) -> Any:
         try:
             with self._lock:
+                self._cancel_requested.clear()
                 self._set_tool(bool(req.data))
             res.success = True
             res.message = f"Dobot 흡착 {'ON' if req.data else 'OFF'} 완료"

@@ -8,7 +8,7 @@ RealSense D435i + YOLO 3D 좌표 실시간 검증 및 캘리브레이션 포인�
    - [s] : 다중 프레임(기본 5프레임) 중앙값 안정화 검출 실행 (ROS 2 /vision/detect_object와 동일 로직)
    - [c] : 현재 측정된 3D 좌표(클릭 좌표 또는 1순위 검출 물체)를 캘리브레이션 CSV에 추가
    - [1] / [2] / [0] : 목표 색상 필터 RED / BLUE / ALL 전환
-   - [h] : HSV 블록 보조 검출 ON/OFF 토글 (커스텀 YOLO 학습 전 단색 블록 테스트용)
+   - [m] : 검출 모드 순환 전환 (HYBRID -> HSV -> YOLO)
    - [d] : Depth 컬러맵 나란히 보기 ON/OFF
    - [q] / [ESC] : 종료
 4. `--headless` 모드: GUI 없이 터미널에서 다중 프레임 안정화 검출 결과를 JSON으로 출력

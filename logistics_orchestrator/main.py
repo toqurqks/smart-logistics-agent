@@ -11,6 +11,7 @@ agentic logistics 중앙 관제 Python 웹 서버 진입점 (FastAPI).
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -46,6 +47,7 @@ def create_app(cfg: ServerConfig | None = None) -> FastAPI:
         app.state.adapters = adapters
         app.state.mock_runtime = mock_runtime
         app.state.coordinator = coordinator
+        app.state.dobot_direct_lock = asyncio.Lock()
 
         yield
 

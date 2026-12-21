@@ -310,7 +310,7 @@ class DobotPickPlanResponse(BaseModel):
     camera_pose: Pose3D | None = None
     dobot_pick_pose_m: Pose3D | None = None
     dobot_pick_pose_mm: dict[str, float] | None = None
-    approach_height_mm: float = 55.0
+    approach_height_mm: float = 85.0
     hover_test_offset_mm: float = 0.0
     warnings: list[str] = Field(default_factory=list)
     waypoints: list[DobotWaypoint] = Field(default_factory=list)

@@ -36,7 +36,7 @@ python3 -m logistics_vision.verify_camera_3d --headless --frames 5 --target ALL 
 - **`c`**: 현재 측정된 3D 좌표(클릭 좌표 우선, 없으면 1순위 검출 물체)를 `calibration_points_recorded.csv`에 추가  
   → `dobot_x, dobot_y, dobot_z` (mm)만 채우면 바로 `logistics_orchestrator/tools/calibrate_tool.py`에 투입 가능!
 - **`1` / `2` / `0`**: 목표 색상 필터 `RED` / `BLUE` / `ALL` 전환
-- **`h`**: HSV 블록 보조 검출 ON/OFF 토글
+- **`m`**: 검출 모드 순환 전환 (`hybrid` → `hsv` → `yolo`)
 - **`d`**: Depth 컬러맵 나란히 보기 ON/OFF
 - **`q` / `ESC`**: 종료
 

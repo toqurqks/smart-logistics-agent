@@ -13,6 +13,11 @@ if [[ -f "${REPO_ROOT}/install/setup.bash" ]]; then
   set +u
   source "${REPO_ROOT}/install/setup.bash"
   set -u
+elif [[ -f "${REPO_ROOT}/../../install/setup.bash" ]]; then
+  # ~/ros2_ws/src/smart-logistics-agent 구조에서 빌드된 경우 워크스페이스 루트 install 자동 소싱
+  set +u
+  source "${REPO_ROOT}/../../install/setup.bash"
+  set -u
 fi
 
 export ADAPTER_MODE="${ADAPTER_MODE:-ros2}"

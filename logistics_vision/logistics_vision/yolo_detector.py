@@ -30,7 +30,7 @@ BLUE_KEYWORDS = ("blue", "파랑", "파란", "상품b", "product_b", "item_b")
 
 
 def normalize_target_color(raw: str) -> str:
-    key = (raw or "ALL").strip().upper()
+    key = (raw or "ALL").strip().replace(" ", "").upper()
     if key in {"RED", "R", "빨강", "빨간", "빨간색", "빨간블록", "상품A", "A"}:
         return "RED"
     if key in {"BLUE", "B", "파랑", "파란", "파란색", "파란블록", "상품B"}:
@@ -249,11 +249,12 @@ class YoloDepthDetector:
                         )
                     )
 
-        fallback_enabled = (
-            (mode == "hybrid")
-            if use_hsv_fallback is None and mode in {"hybrid", "yolo"}
-            else bool(use_hsv_fallback)
-        )
+        if use_hsv_fallback is not None:
+            fallback_enabled = bool(use_hsv_fallback)
+        elif mode == "hybrid":
+            fallback_enabled = bool(self.cfg.enable_hsv_fallback)
+        else:
+            fallback_enabled = False
         # hybrid/fallback 모드에서는 YOLO가 목표 색상(RED/BLUE) 물체를 찾지 못했을 때 HSV 블록 검출로 보완
         has_colored_yolo = any(d.color_label in {"RED", "BLUE"} for d in detections)
         if fallback_enabled and (not detections or (mode == "hybrid" and not has_colored_yolo)):

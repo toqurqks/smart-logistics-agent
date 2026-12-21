@@ -20,6 +20,7 @@ from logistics_vision.yolo_detector import (
     YoloDepthDetector,
     classify_color_from_class_name,
     classify_color_hsv,
+    normalize_target_color,
 )
 
 
@@ -213,4 +214,30 @@ def test_roi_filters_out_detections_outside_workspace() -> None:
     dets = detector.detect_frame(frame, target_color="ALL")
     assert len(dets) == 1
     assert dets[0].color_label == "RED"
+
+
+def test_normalize_target_color_handles_spaces_and_korean() -> None:
+    assert normalize_target_color("빨간 블록") == "RED"
+    assert normalize_target_color("상품 A") == "RED"
+    assert normalize_target_color("파란 블록") == "BLUE"
+    assert normalize_target_color("상품 B") == "BLUE"
+    assert normalize_target_color("전체") == "ALL"
+
+
+def test_enable_hsv_fallback_false_is_respected_in_hybrid_mode() -> None:
+    cfg = VisionConfig(detector_mode="hybrid", enable_hsv_fallback=False, hsv_min_area_px=300)
+    intr = _sample_intrinsics()
+    color_bgr = np.zeros((480, 640, 3), dtype=np.uint8)
+    color_bgr[200:280, 280:360] = (230, 40, 10)  # Blue block
+    depth_raw = np.full((480, 640), 450, dtype=np.uint16)
+
+    empty_result = _FakeResult(
+        boxes=_FakeBoxes(xyxy=np.zeros((0, 4)), conf=np.zeros((0,)), cls=np.zeros((0,))),
+        names={},
+    )
+    detector = YoloDepthDetector(cfg, model=_FakeYoloModel([empty_result]))
+    frame = RGBDFrame(color_bgr=color_bgr, depth_raw=depth_raw, depth_scale=0.001, intrinsics=intr)
+
+    dets = detector.detect_frame(frame, target_color="BLUE")
+    assert dets == []
 

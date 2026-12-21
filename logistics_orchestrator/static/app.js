@@ -64,7 +64,13 @@ async function apiCall(url, method = "POST", body = null) {
     const res = await fetch(url, opts);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      showToast(data.detail || `요청 실패 (${res.status})`, true);
+      let detailMsg = `요청 실패 (${res.status})`;
+      if (typeof data.detail === "string") {
+        detailMsg = data.detail;
+      } else if (Array.isArray(data.detail) && data.detail.length) {
+        detailMsg = data.detail.map((e) => (e && e.msg) ? e.msg : JSON.stringify(e)).join(" / ");
+      }
+      showToast(detailMsg, true);
       return null;
     }
     return data;
@@ -408,7 +414,7 @@ async function refreshVisionOnce() {
   if (!visionStreamActive) {
     img.src = `/api/v1/vision/snapshot.jpg?${getVisionQueryParams()}&t=${Date.now()}`;
   }
-  await fetchVisionDetections(!visionStreamActive);
+  await fetchVisionDetections(true);
 }
 
 function applyVisionStreamSrc() {
@@ -599,7 +605,7 @@ function renderCalibrationStatus(st) {
     document.getElementById("tuneDy").value = st.fine_offset_mm[1];
     document.getElementById("tuneDz").value = st.fine_offset_mm[2];
   }
-  document.getElementById("tuneApproach").value = st.approach_height_mm ?? 55;
+  document.getElementById("tuneApproach").value = st.approach_height_mm ?? 85;
   document.getElementById("tuneHover").value = st.hover_test_offset_mm ?? 0;
 
   const tbody = document.getElementById("calibPointsBody");
@@ -656,7 +662,7 @@ async function applyCalibrationTuning() {
       parseFloat(document.getElementById("tuneDy").value || "0"),
       parseFloat(document.getElementById("tuneDz").value || "0"),
     ],
-    approach_height_mm: parseFloat(document.getElementById("tuneApproach").value || "55"),
+    approach_height_mm: parseFloat(document.getElementById("tuneApproach").value || "85"),
     hover_test_offset_mm: parseFloat(document.getElementById("tuneHover").value || "0"),
     persist: true,
   };
@@ -771,7 +777,12 @@ function connectWs() {
 
   ws.onopen = () => setPill(wsBadge, "ok", "연결됨");
   ws.onmessage = (ev) => {
-    const data = JSON.parse(ev.data);
+    let data;
+    try {
+      data = JSON.parse(ev.data);
+    } catch (_err) {
+      return;
+    }
     if (data.type === "snapshot") {
       renderStatus(data.status);
       clearLogs();
@@ -789,6 +800,9 @@ function connectWs() {
       renderStatus(data.status);
       renderHistory(data.history || []);
     }
+  };
+  ws.onerror = () => {
+    setPill(wsBadge, "warn", "연결 오류");
   };
   ws.onclose = () => {
     setPill(wsBadge, "warn", "재연결 중");

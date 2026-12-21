@@ -152,12 +152,16 @@ class FactoryCoordinator:
             task = self._task
             if task and not task.done():
                 task.cancel()
+
+            # 물리 장비 비상 정지 신호를 대기 없이 최우선 전송
+            await self._stop_all_devices()
+
+            if task and not task.done():
                 try:
                     await asyncio.wait_for(asyncio.shield(task), timeout=1.0)
                 except (asyncio.CancelledError, asyncio.TimeoutError):
                     pass
 
-            await self._stop_all_devices()
             await self._set_state(WorkflowState.ABORTED, f"비상 정지 완료: {reason}", level="WARN")
             return self.get_status()
 

@@ -19,8 +19,14 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any
 
-import serial
-import serial.tools.list_ports
+try:
+    import serial
+    import serial.tools.list_ports
+
+    PYSERIAL_AVAILABLE = True
+except ImportError:
+    serial = None  # type: ignore[assignment]
+    PYSERIAL_AVAILABLE = False
 
 HEADER = b"\xaa\xaa"
 
@@ -128,6 +134,8 @@ def find_dobot_serial_port(preferred_port: str | None = None) -> str | None:
     """연결된 Dobot Magician 시리얼 포트를 자동 탐색합니다."""
     if preferred_port and preferred_port.strip() and preferred_port.strip().lower() != "auto":
         return preferred_port.strip()
+    if not PYSERIAL_AVAILABLE:
+        return None
 
     ports = list(serial.tools.list_ports.comports())
     # 1순위: 알려진 USB-Serial VID:PID 일치 포트
@@ -184,7 +192,7 @@ class DobotMagicianDriver:
         self.tool_radial_offset_mm = float(tool_radial_offset_mm)
         self._firmware_x_bias_mm: float = 0.0
 
-        self._ser: serial.Serial | None = None
+        self._ser: Any = None
         self._lock = threading.RLock()
         self._cancel_event = threading.Event()
         self._initialized = False
@@ -199,6 +207,8 @@ class DobotMagicianDriver:
         return self._ser is not None and self._ser.is_open
 
     def connect(self) -> str:
+        if not PYSERIAL_AVAILABLE:
+            raise RuntimeError("pyserial이 설치되어 있지 않습니다. `pip install pyserial`로 설치하세요.")
         with self._lock:
             if self.is_connected and self.port:
                 return self.port
@@ -244,7 +254,7 @@ class DobotMagicianDriver:
                 self._ser = None
             self._initialized = False
 
-    def _ensure_connected_locked(self) -> serial.Serial:
+    def _ensure_connected_locked(self) -> Any:
         if not self.is_connected:
             self.connect()
         assert self._ser is not None
@@ -265,7 +275,7 @@ class DobotMagicianDriver:
         self._send_and_recv_locked(MSG_SET_QUEUED_CMD_START_EXEC, CTRL_WRITE)
         self._initialized = True
 
-    def _read_packet_locked(self, ser: serial.Serial) -> tuple[int, int, bytes]:
+    def _read_packet_locked(self, ser: Any) -> tuple[int, int, bytes]:
         prev = b""
         deadline = time.monotonic() + self.timeout_sec
         synced = False
@@ -426,6 +436,7 @@ class DobotMagicianDriver:
     ) -> int | None:
         """흡착컵 에어 펌프 제어 (enable=True, suck=True: 흡착 / enable=False, suck=False: 해제)."""
         with self._lock:
+            self._cancel_event.clear()
             if queued:
                 self._ensure_motion_ready_locked()
             ctrl = CTRL_WRITE_QUEUED if queued else CTRL_WRITE
@@ -455,6 +466,7 @@ class DobotMagicianDriver:
         wait: bool = True,
     ) -> int | None:
         with self._lock:
+            self._cancel_event.clear()
             if queued:
                 self._ensure_motion_ready_locked()
             ctrl = CTRL_WRITE_QUEUED if queued else CTRL_WRITE

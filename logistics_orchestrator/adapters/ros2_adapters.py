@@ -38,6 +38,8 @@ from models.schemas import (
     TargetColor,
     VisionDetectResult,
     VisionInspectionResponse,
+    VisionRuntimeConfig,
+    VisionRuntimeConfigUpdate,
     utc_now_iso,
 )
 
@@ -376,6 +378,15 @@ class ROS2VisionAdapter(VisionAdapter):
         with self._lock:
             return self._latest_jpeg
 
+    def get_vision_config(self) -> VisionRuntimeConfig:
+        return VisionRuntimeConfig(adapter_mode=self.mode, detector_mode="hybrid", roi_xyxy=None, show_depth=False)
+
+    def update_vision_config(self, update: VisionRuntimeConfigUpdate) -> VisionRuntimeConfig:
+        raise ValueError(
+            "ROS 2 모드에서는 웹 UI에서 vision_node 파라미터를 직접 바꿀 수 없습니다. "
+            "vision_node 실행 시 `--ros-args -p detector_mode:=... -p roi_xyxy:=...` 옵션을 사용하세요."
+        )
+
 
 # =============================================================================
 # 2. Dobot 어댑터 — Action (`/dobot/pick_place`) + Pose Topic + Utility Services
@@ -506,7 +517,10 @@ class ROS2DobotAdapter(DobotAdapter):
         )
 
         place_wp = next((w for w in waypoints if w.get("name") == "DESCEND_PLACE"), None)
+        has_grasp = any(w.get("name") == "GRASP_ON" for w in waypoints)
+
         if place_wp is not None:
+            job_id = "web_direct_pick_and_place"
             place_pose = Pose3D(
                 x=float(place_wp["x_mm"]) / 1000.0,  # type: ignore[arg-type]
                 y=float(place_wp["y_mm"]) / 1000.0,  # type: ignore[arg-type]
@@ -514,11 +528,17 @@ class ROS2DobotAdapter(DobotAdapter):
                 yaw=math.radians(float(place_wp.get("r_deg", 0.0))),  # type: ignore[arg-type]
                 frame_id="dobot_base_frame",
             )
+        elif has_grasp:
+            # 파지+상승 전용: 레일 더미 좌표로 이동하지 않도록 pick_pose로 고정하고 job_id 접두사 전달
+            job_id = "pick_only:web_direct"
+            place_pose = pick_pose
         else:
-            place_pose = Pose3D(**self.cfg.rail_drop_pose_m, frame_id="dobot_base_frame")
+            # 1차 허공 위치 검증 전용: 흡착 OFF 및 레일 이동 금지
+            job_id = "hover_only:web_direct"
+            place_pose = pick_pose
 
         return await self.pick_and_place(
-            job_id="web_direct_pick",
+            job_id=job_id,
             pick_pose=pick_pose,
             place_pose=place_pose,
             on_feedback=on_feedback,
@@ -567,12 +587,20 @@ class ROS2DobotAdapter(DobotAdapter):
         self._active_goal_handle = goal_handle
         try:
             wrapped = await self.bridge.await_ros_future(goal_handle.get_result_async())
+            status = getattr(wrapped, "status", None)
+            ok = bool(wrapped.result.success) and status not in {5, 6}
             return StepActionResult(
-                success=bool(wrapped.result.success),
+                success=ok,
                 stage="DOBOT_PICK_PLACE",
                 message=wrapped.result.message,
                 details={"job_id": job_id},
             )
+        except asyncio.CancelledError:
+            try:
+                goal_handle.cancel_goal_async()
+            except Exception:
+                pass
+            raise
         finally:
             self._active_goal_handle = None
 
@@ -657,13 +685,20 @@ class ROS2RailAdapter(RailAdapter):
         self._active_goal_handle = goal_handle
         try:
             wrapped = await self.bridge.await_ros_future(goal_handle.get_result_async())
-            ok = bool(wrapped.result.success and wrapped.result.arrived_at_end)
+            status = getattr(wrapped, "status", None)
+            ok = bool(wrapped.result.success and wrapped.result.arrived_at_end) and status not in {5, 6}
             return StepActionResult(
                 success=ok,
                 stage="RAIL_TRANSFER",
                 message=wrapped.result.message,
                 details={"arrived_at_end": bool(wrapped.result.arrived_at_end)},
             )
+        except asyncio.CancelledError:
+            try:
+                goal_handle.cancel_goal_async()
+            except Exception:
+                pass
+            raise
         finally:
             self._active_goal_handle = None
 
@@ -741,7 +776,8 @@ class ROS2SoArmAdapter(SoArmAdapter):
         self._active_goal_handle = goal_handle
         try:
             wrapped = await self.bridge.await_ros_future(goal_handle.get_result_async())
-            ok = bool(wrapped.result.success and wrapped.result.loaded_verified)
+            status = getattr(wrapped, "status", None)
+            ok = bool(wrapped.result.success and wrapped.result.loaded_verified) and status not in {5, 6}
             return StepActionResult(
                 success=ok,
                 stage="SOARM_SORT",
@@ -751,6 +787,12 @@ class ROS2SoArmAdapter(SoArmAdapter):
                     "sorted_slot": wrapped.result.sorted_slot,
                 },
             )
+        except asyncio.CancelledError:
+            try:
+                goal_handle.cancel_goal_async()
+            except Exception:
+                pass
+            raise
         finally:
             self._active_goal_handle = None
 
@@ -827,12 +869,20 @@ class ROS2TurtleBotAdapter(TurtleBotAdapter):
         self._active_goal_handle = goal_handle
         try:
             wrapped = await self.bridge.await_ros_future(goal_handle.get_result_async())
+            status = getattr(wrapped, "status", None)
+            ok = bool(wrapped.result.success) and status not in {5, 6}
             return StepActionResult(
-                success=bool(wrapped.result.success),
+                success=ok,
                 stage="TURTLEBOT_DELIVERY",
                 message=wrapped.result.message,
                 details={"distance_remaining_m": float(wrapped.result.distance_remaining_m)},
             )
+        except asyncio.CancelledError:
+            try:
+                goal_handle.cancel_goal_async()
+            except Exception:
+                pass
+            raise
         finally:
             self._active_goal_handle = None
 
