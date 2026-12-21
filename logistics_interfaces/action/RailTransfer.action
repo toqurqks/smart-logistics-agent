@@ -1,0 +1,16 @@
+# STEP 04: 서버 -> 컨베이어 레일 노드 (/rail/transfer)
+# Dobot 적재 완료 후 물체를 반대편 SO-ARM 분류 구역 종점까지 정량 이송
+
+# Goal
+string job_id
+string target_zone                    # 예: "SOARM_SORT_ZONE"
+float32 distance_m                    # 선택: 정량 이송 거리(m), 0.0이면 기본 종점 센서/구간 기준
+---
+# Result
+bool success
+bool arrived_at_end                   # 종점 도달 확인 여부
+string message
+---
+# Feedback
+string phase                          # 예: STARTING, TRANSFERRING, STOPPING
+float32 progress                      # 진행률 (0.0 ~ 1.0)

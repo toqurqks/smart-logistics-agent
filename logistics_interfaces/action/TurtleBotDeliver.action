@@ -1,0 +1,15 @@
+# STEP 06 (선택): 서버 -> TurtleBot3 노드 (/turtlebot/deliver)
+# 적재 검증 완료 후 Dobot 지정 도착점으로 자율주행 복귀 (Nav2 NavigateToPose 래퍼)
+
+# Goal
+string job_id
+geometry_msgs/PoseStamped target_pose # Dobot 지정 도착점 좌표 (frame_id: map, m)
+---
+# Result
+bool success
+float32 distance_remaining_m          # 최종 잔여 거리 (m)
+string message
+---
+# Feedback
+string phase                          # 예: CHECKING_LOAD, NAVIGATING, DOCKING
+float32 distance_remaining_m          # 현재 목표까지 남은 거리 (m)

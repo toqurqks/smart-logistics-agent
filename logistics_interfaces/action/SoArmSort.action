@@ -1,0 +1,17 @@
+# STEP 05: 서버 -> SO-ARM 노드 (/soarm/sort)
+# 컨베이어 이송 완료 직후 서버가 ACT/Diffusion 모방학습 추론 실행을 트리거
+
+# Goal
+string job_id
+string color_label                    # 색상 힌트 ("RED", "BLUE", 또는 자체 판별 시 "")
+string target_slot                    # 선택: 목표 적재 구획 (비워두면 정책이 자체 판단)
+---
+# Result
+bool success
+bool loaded_verified                  # TurtleBot 적재함 분류·적재 확인 여부
+string sorted_slot                    # 실제 분류된 구획 (예: "SLOT_A_RED", "SLOT_B_BLUE")
+string message
+---
+# Feedback
+string phase                          # 예: OBSERVING, INFERRING_POLICY, GRASPING, PLACING, VERIFYING
+float32 progress                      # 진행률 (0.0 ~ 1.0)

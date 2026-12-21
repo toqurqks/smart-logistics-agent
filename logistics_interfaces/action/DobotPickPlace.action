@@ -1,0 +1,15 @@
+# STEP 03: 서버 -> Dobot 노드 (/dobot/pick_place)
+# 변환된 Dobot 베이스 좌표(m)로 물체를 파지하고 컨베이어 시작점에 적재
+
+# Goal
+string job_id
+geometry_msgs/PoseStamped pick_pose   # 파지 대상 물체 좌표 (frame_id: dobot_base_frame, m)
+geometry_msgs/PoseStamped place_pose  # 컨베이어 시작점 적재 좌표 (frame_id: dobot_base_frame, m)
+---
+# Result
+bool success
+string message
+---
+# Feedback
+string phase                          # 예: MOVING_TO_PICK, GRASPING, MOVING_TO_PLACE, RELEASING
+float32 progress                      # 진행률 (0.0 ~ 1.0)
