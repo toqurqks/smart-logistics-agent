@@ -110,6 +110,7 @@ def extract_robust_depth_m(
     effective_min = min(min_valid_pixels, max(1, patch.size // 3))
 
     # 중심부에 Depth=0 스테레오 음영 홀이 생긴 경우, bbox 내부(75% -> 100%)로 점진 확장해 복구
+    used_bbox_fallback = False
     if valid.size < effective_min and bbox_xyxy is not None:
         x1, y1, x2, y2 = bbox_xyxy
         bw = max(1, x2 - x1)
@@ -126,10 +127,18 @@ def extract_robust_depth_m(
             if cand.size >= min_valid_pixels:
                 valid = cand
                 effective_min = min_valid_pixels
+                used_bbox_fallback = True
                 break
 
     if valid.size < effective_min:
         return None, int(valid.size)
+
+    # 확장 bbox 폴백 시 배경(바구니 바닥) 깊이가 더 깊게 섞이는 편향을 막기 위해 가까운 표면(35%) 기준 필터링
+    if used_bbox_fallback:
+        coarse_ref = float(np.percentile(valid, 35))
+        inliers = valid[np.abs(valid - coarse_ref) <= 0.025]
+        final_med = float(np.median(inliers)) if inliers.size >= effective_min else coarse_ref
+        return final_med, int(valid.size)
 
     # 1차 중앙값 주변의 극단적 이상치(배경 스파이크 등, ±3cm 이상) 제거 후 재계산
     coarse_med = float(np.median(valid))

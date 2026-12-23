@@ -1,0 +1,6 @@
+string request_id
+string color
+uint32 quantity
+---
+bool accepted
+string message

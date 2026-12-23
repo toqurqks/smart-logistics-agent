@@ -1,0 +1,5 @@
+sounddevice>=0.4,<1
+webrtcvad-wheels>=2.0.14,<3
+faster-whisper>=1.1,<2
+numpy>=1.23,<2
+huggingface-hub>=0.24,<1

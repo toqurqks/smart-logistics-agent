@@ -1,0 +1,9 @@
+route: soarm_return.yaml
+reference: dobot_A_reference.yaml
+stage_distance_m: 0.70
+position_tolerance_m: 0.02
+yaw_tolerance_deg: 3.0
+coarse_reverse_m: 0.14
+fine_reverse_m: 0.035
+fine_zone_m: 0.16
+speed_m_s: 0.028

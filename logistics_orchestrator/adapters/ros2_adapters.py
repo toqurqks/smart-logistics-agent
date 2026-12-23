@@ -17,6 +17,7 @@ ROS 2 Humble (rclpy) Service / Action / Topic 클라이언트 어댑터 구현�
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import threading
 from typing import Any
@@ -30,7 +31,12 @@ from adapters.base import (
     VisionAdapter,
 )
 from config import ServerConfig
-from core.calibration import WorkspaceRangeError, camera_to_dobot, pose_m_to_dobot_mm
+from core.calibration import (
+    WorkspaceRangeError,
+    calibration_manager,
+    camera_to_dobot,
+    pose_m_to_dobot_mm,
+)
 from models.schemas import (
     DetectedObjectInfo,
     Pose3D,
@@ -49,6 +55,7 @@ try:
     from rclpy.node import Node
     from geometry_msgs.msg import PoseStamped
     from sensor_msgs.msg import CompressedImage
+    from std_msgs.msg import Int32
     from std_srvs.srv import SetBool, Trigger
 
     ROS2_AVAILABLE = True
@@ -300,14 +307,14 @@ class ROS2VisionAdapter(VisionAdapter):
             message=res.message or "[ROS2 Vision] 감지 완료",
         )
 
-    def _cache_inspection(
+    def _build_inspection_response(
         self,
         target_color: TargetColor,
         cam_pose: Pose3D,
         color_label: str,
         confidence: float,
         message: str,
-    ) -> None:
+    ) -> VisionInspectionResponse:
         in_ws = True
         warn: str | None = None
         try:
@@ -335,7 +342,7 @@ class ROS2VisionAdapter(VisionAdapter):
             source="ros2",
             valid_depth_pixels=0,
         )
-        self._last_inspection = VisionInspectionResponse(
+        return VisionInspectionResponse(
             adapter_mode=self.mode,
             target_color=target_color.value,
             detector_mode="ros2",
@@ -345,6 +352,20 @@ class ROS2VisionAdapter(VisionAdapter):
             message=message or f"[ROS2 Vision] {color_label} 탐지 완료",
         )
 
+    def _cache_inspection(
+        self,
+        target_color: TargetColor,
+        cam_pose: Pose3D,
+        color_label: str,
+        confidence: float,
+        message: str,
+    ) -> VisionInspectionResponse:
+        resp = self._build_inspection_response(
+            target_color, cam_pose, color_label, confidence, message
+        )
+        self._last_inspection = resp
+        return resp
+
     async def inspect_scene(
         self,
         target_color: TargetColor = TargetColor.ALL,
@@ -353,18 +374,27 @@ class ROS2VisionAdapter(VisionAdapter):
     ) -> VisionInspectionResponse:
         if not refresh and self._last_inspection is not None:
             return self._last_inspection
-        await self.detect_object(target_color)
-        if self._last_inspection is not None:
-            return self._last_inspection
-        return VisionInspectionResponse(
-            adapter_mode=self.mode,
-            target_color=target_color.value,
-            detector_mode="ros2",
-            count=0,
-            objects=[],
-            captured_at=utc_now_iso(),
-            message="탐지 결과 없음",
-        )
+        det = await self.detect_object(target_color)
+        if det.detected and det.pose is not None:
+            resp = self._build_inspection_response(
+                target_color,
+                det.pose,
+                det.color_label,
+                float(det.confidence),
+                det.message,
+            )
+        else:
+            resp = VisionInspectionResponse(
+                adapter_mode=self.mode,
+                target_color=target_color.value,
+                detector_mode="ros2",
+                count=0,
+                objects=[],
+                captured_at=utc_now_iso(),
+                message=det.message or "탐지 결과 없음",
+            )
+        self._last_inspection = resp
+        return resp
 
     async def get_snapshot_jpeg(
         self,
@@ -375,6 +405,16 @@ class ROS2VisionAdapter(VisionAdapter):
     ) -> bytes | None:
         with self._lock:
             return self._latest_jpeg
+
+
+def infer_dobot_execution_mode(waypoints: list[dict[str, object]]) -> str:
+    """웨이포인트 구성으로 Dobot 실행 모드(`hover_only`, `pick_only`, `pick_and_place`)를 판별합니다."""
+    names = {str(w.get("name", "")) for w in waypoints}
+    if "DESCEND_PLACE" in names:
+        return "pick_and_place"
+    if "GRASP_ON" in names or "RETRACT_PICK" in names:
+        return "pick_only"
+    return "hover_only"
 
 
 # =============================================================================
@@ -505,20 +545,30 @@ class ROS2DobotAdapter(DobotAdapter):
             frame_id="dobot_base_frame",
         )
 
-        place_wp = next((w for w in waypoints if w.get("name") == "DESCEND_PLACE"), None)
-        if place_wp is not None:
-            place_pose = Pose3D(
-                x=float(place_wp["x_mm"]) / 1000.0,  # type: ignore[arg-type]
-                y=float(place_wp["y_mm"]) / 1000.0,  # type: ignore[arg-type]
-                z=float(place_wp["z_mm"]) / 1000.0,  # type: ignore[arg-type]
-                yaw=math.radians(float(place_wp.get("r_deg", 0.0))),  # type: ignore[arg-type]
-                frame_id="dobot_base_frame",
-            )
+        exec_mode = infer_dobot_execution_mode(waypoints)
+        job_id = (
+            "web_direct_pick"
+            if exec_mode == "pick_and_place"
+            else f"mode:{exec_mode}:web_direct_pick"
+        )
+
+        if exec_mode == "pick_and_place":
+            place_wp = next((w for w in waypoints if w.get("name") == "DESCEND_PLACE"), None)
+            if place_wp is not None:
+                place_pose = Pose3D(
+                    x=float(place_wp["x_mm"]) / 1000.0,  # type: ignore[arg-type]
+                    y=float(place_wp["y_mm"]) / 1000.0,  # type: ignore[arg-type]
+                    z=float(place_wp["z_mm"]) / 1000.0,  # type: ignore[arg-type]
+                    yaw=math.radians(float(place_wp.get("r_deg", 0.0))),  # type: ignore[arg-type]
+                    frame_id="dobot_base_frame",
+                )
+            else:
+                place_pose = calibration_manager.get_conveyor_place_pose_m()
         else:
-            place_pose = Pose3D(**self.cfg.rail_drop_pose_m, frame_id="dobot_base_frame")
+            place_pose = pick_pose
 
         return await self.pick_and_place(
-            job_id="web_direct_pick",
+            job_id=job_id,
             pick_pose=pick_pose,
             place_pose=place_pose,
             on_feedback=on_feedback,
@@ -593,10 +643,10 @@ class ROS2DobotAdapter(DobotAdapter):
 
 
 # =============================================================================
-# 3. Rail(컨베이어 벨트) 어댑터 — Action (`/rail/transfer`)
+# 3. Rail(컨베이어 벨트) 어댑터 — Action (`/rail/transfer`) + Services + Servo Topic
 # =============================================================================
 class ROS2RailAdapter(RailAdapter):
-    """컨베이어 벨트 이송 Action 연동 어댑터."""
+    """컨베이어 벨트 이송 Action/Service/Topic 연동 어댑터."""
 
     mode = "ros2"
 
@@ -611,15 +661,123 @@ class ROS2RailAdapter(RailAdapter):
             self.action_name,
             callback_group=bridge.callback_group,
         )
+        self.start_client = bridge.node.create_client(
+            Trigger,
+            cfg.ros2_rail_start_service,
+            callback_group=bridge.callback_group,
+        )
+        self.stop_client = bridge.node.create_client(
+            Trigger,
+            cfg.ros2_rail_stop_service,
+            callback_group=bridge.callback_group,
+        )
+        self.status_client = bridge.node.create_client(
+            Trigger,
+            cfg.ros2_rail_status_service,
+            callback_group=bridge.callback_group,
+        )
+        self.servo_pub = bridge.node.create_publisher(
+            Int32,
+            cfg.ros2_rail_servo_topic,
+            10,
+        )
 
     async def is_ready(self) -> bool:
         return await asyncio.to_thread(self.action_client.wait_for_server, timeout_sec=2.0)
+
+    async def get_status(self) -> dict[str, object]:
+        try:
+            srv_ready = await asyncio.to_thread(self.status_client.wait_for_service, timeout_sec=1.0)
+            if srv_ready:
+                res = await self.bridge.await_ros_future(self.status_client.call_async(Trigger.Request()))
+                payload = json.loads(res.message or "{}")
+                if isinstance(payload, dict):
+                    connected = bool(payload.get("connected", res.success))
+                    return {
+                        "connected": connected,
+                        "mode": self.mode,
+                        "host": f"ros2://{payload.get('host', self.action_name)}",
+                        "port": int(payload.get("port", 0)),
+                        "running": bool(payload.get("running", False)),
+                        "direction": str(payload.get("direction", self.cfg.rail_direction)),
+                        "angle": int(payload.get("angle", 135)),
+                        "transfer_sec": float(payload.get("transfer_sec", self.cfg.rail_transfer_duration_sec)),
+                        "message": (
+                            f"ROS 2 컨베이어 연결됨 (backend={payload.get('backend', 'tcp')})"
+                            if connected
+                            else str(payload.get("error") or "컨베이어 백엔드 미연결")
+                        ),
+                    }
+        except Exception:
+            pass
+
+        ready = await self.is_ready()
+        return {
+            "connected": ready,
+            "mode": self.mode,
+            "host": f"ros2://{self.action_name}",
+            "port": 0,
+            "running": self._active_goal_handle is not None,
+            "direction": self.cfg.rail_direction,
+            "angle": 135,
+            "transfer_sec": float(self.cfg.rail_transfer_duration_sec),
+            "message": "ROS 2 컨베이어 Action 연결됨" if ready else f"`{self.action_name}` 미응답",
+        }
+
+    async def start(self, direction: str | None = None) -> dict[str, object]:
+        ready = await asyncio.to_thread(self.start_client.wait_for_service, timeout_sec=2.0)
+        if not ready:
+            raise RuntimeError(f"`{self.cfg.ros2_rail_start_service}` 서비스 미응답")
+        res = await self.bridge.await_ros_future(self.start_client.call_async(Trigger.Request()))
+        if not res.success:
+            raise RuntimeError(res.message or "ROS 2 컨베이어 시작 실패")
+        return {
+            "ok": True,
+            "mode": self.mode,
+            "running": True,
+            "direction": (direction or self.cfg.rail_direction).strip().upper(),
+            "message": res.message,
+        }
+
+    async def stop(self) -> dict[str, object]:
+        if self._active_goal_handle is not None:
+            try:
+                self._active_goal_handle.cancel_goal_async()
+            except Exception:
+                pass
+            self._active_goal_handle = None
+        ready = await asyncio.to_thread(self.stop_client.wait_for_service, timeout_sec=2.0)
+        if not ready:
+            raise RuntimeError(f"`{self.cfg.ros2_rail_stop_service}` 서비스 미응답")
+        res = await self.bridge.await_ros_future(self.stop_client.call_async(Trigger.Request()))
+        if not res.success:
+            raise RuntimeError(res.message or "ROS 2 컨베이어 정지 실패")
+        return {
+            "ok": True,
+            "mode": self.mode,
+            "running": False,
+            "message": res.message,
+        }
+
+    async def set_servo(self, angle: int) -> dict[str, object]:
+        clamped = max(90, min(180, int(angle)))
+        msg = Int32()
+        msg.data = clamped
+        self.servo_pub.publish(msg)
+        return {
+            "ok": True,
+            "mode": self.mode,
+            "angle": clamped,
+            "message": f"ROS 2 컨베이어 서보 각도 {clamped}° 발행 완료",
+        }
 
     async def transfer(
         self,
         job_id: str,
         target_zone: str = "SOARM_SORT_ZONE",
         on_feedback: FeedbackCallback | None = None,
+        duration_sec: float | None = None,
+        direction: str | None = None,
     ) -> StepActionResult:
         if on_feedback:
             await on_feedback(f"[ROS2 Rail] `{self.action_name}` Action Goal 전송 중...")
@@ -634,8 +792,11 @@ class ROS2RailAdapter(RailAdapter):
 
         goal = RailTransfer.Goal()
         goal.job_id = job_id
-        goal.target_zone = target_zone
-        goal.distance_m = 0.0
+        if direction and direction.strip().upper() in {"CW", "CCW"}:
+            goal.target_zone = f"{target_zone}:{direction.strip().upper()}"
+        else:
+            goal.target_zone = target_zone
+        goal.distance_m = float(duration_sec) if (duration_sec is not None and duration_sec > 0.0) else 0.0
 
         loop = asyncio.get_running_loop()
         fb_cb = _make_feedback_cb(
@@ -674,6 +835,12 @@ class ROS2RailAdapter(RailAdapter):
             except Exception:
                 pass
             self._active_goal_handle = None
+        try:
+            ready = await asyncio.to_thread(self.stop_client.wait_for_service, timeout_sec=0.5)
+            if ready:
+                await self.bridge.await_ros_future(self.stop_client.call_async(Trigger.Request()))
+        except Exception:
+            pass
 
 
 # =============================================================================
@@ -764,10 +931,10 @@ class ROS2SoArmAdapter(SoArmAdapter):
 
 
 # =============================================================================
-# 5. TurtleBot3 어댑터 — Action (`/turtlebot/deliver`)
+# 5. TurtleBot3 어댑터 — Action (`/turtlebot/deliver`) + Services (`status`/`check`/`align_a`/`stop`)
 # =============================================================================
 class ROS2TurtleBotAdapter(TurtleBotAdapter):
-    """TurtleBot3 자율주행 복귀 Action 어댑터 (Nav2 NavigateToPose 래퍼)."""
+    """TurtleBot3 자율주행 Action/Service 어댑터 (TurtleBot36 SLAM/Nav2 routes36 래퍼)."""
 
     mode = "ros2"
 
@@ -782,9 +949,100 @@ class ROS2TurtleBotAdapter(TurtleBotAdapter):
             self.action_name,
             callback_group=bridge.callback_group,
         )
+        self.status_client = bridge.node.create_client(
+            Trigger,
+            cfg.ros2_turtlebot_status_service,
+            callback_group=bridge.callback_group,
+        )
+        self.check_client = bridge.node.create_client(
+            Trigger,
+            cfg.ros2_turtlebot_check_service,
+            callback_group=bridge.callback_group,
+        )
+        self.align_client = bridge.node.create_client(
+            Trigger,
+            cfg.ros2_turtlebot_align_service,
+            callback_group=bridge.callback_group,
+        )
+        self.stop_client = bridge.node.create_client(
+            Trigger,
+            cfg.ros2_turtlebot_stop_service,
+            callback_group=bridge.callback_group,
+        )
 
     async def is_ready(self) -> bool:
         return await asyncio.to_thread(self.action_client.wait_for_server, timeout_sec=2.0)
+
+    async def get_status(self) -> dict[str, object]:
+        try:
+            srv_ready = await asyncio.to_thread(self.status_client.wait_for_service, timeout_sec=1.0)
+            if srv_ready:
+                res = await self.bridge.await_ros_future(self.status_client.call_async(Trigger.Request()))
+                payload = json.loads(res.message or "{}")
+                if isinstance(payload, dict):
+                    return {
+                        "connected": bool(payload.get("connected", res.success)),
+                        "mode": self.mode,
+                        "backend": str(payload.get("backend", "nav2")),
+                        "dry_run": bool(payload.get("dry_run", True)),
+                        "busy": bool(payload.get("busy", False)),
+                        "ros_domain_id": int(payload.get("ros_domain_id", 36)),
+                        "map_file": str(payload.get("map_file", "soarm_map.yaml")),
+                        "pose_a": payload.get("pose_a"),
+                        "pose_b": payload.get("pose_b"),
+                        "message": (
+                            f"TurtleBot36 ROS 2 연결됨 (backend={payload.get('backend', 'nav2')}, "
+                            f"dry_run={payload.get('dry_run', True)})"
+                        ),
+                    }
+        except Exception:
+            pass
+        ready = await self.is_ready()
+        return {
+            "connected": ready,
+            "mode": self.mode,
+            "backend": "nav2",
+            "dry_run": True,
+            "busy": self._active_goal_handle is not None,
+            "ros_domain_id": 36,
+            "map_file": "soarm_map.yaml",
+            "pose_a": None,
+            "pose_b": None,
+            "message": "ROS 2 TurtleBot Action 연결됨" if ready else f"`{self.action_name}` 미응답",
+        }
+
+    async def check_route(self, route: str = "outbound") -> dict[str, object]:
+        eff = route.strip().lower()
+        if eff == "align_a":
+            return await self.align_at_a(apply=False)
+        ready = await asyncio.to_thread(self.check_client.wait_for_service, timeout_sec=2.0)
+        if not ready:
+            return {"ok": False, "route": eff, "message": f"`{self.cfg.ros2_turtlebot_check_service}` 미응답"}
+        res = await self.bridge.await_ros_future(self.check_client.call_async(Trigger.Request()))
+        return {"ok": bool(res.success), "route": eff, "message": res.message}
+
+    async def align_at_a(self, apply: bool = False) -> dict[str, object]:
+        ready = await asyncio.to_thread(self.align_client.wait_for_service, timeout_sec=2.0)
+        if not ready:
+            return {"ok": False, "applied": False, "message": f"`{self.cfg.ros2_turtlebot_align_service}` 미응답"}
+        res = await self.bridge.await_ros_future(self.align_client.call_async(Trigger.Request()))
+        return {"ok": bool(res.success), "applied": False, "message": res.message}
+
+    async def run_route(
+        self,
+        route: str,
+        *,
+        execute: bool = False,
+        phase: str | None = None,
+        on_feedback: FeedbackCallback | None = None,
+    ) -> StepActionResult:
+        eff_route = "return" if route.strip().lower() == "return" else "outbound"
+        eff_phase = phase or ("B" if eff_route == "return" else "candidate")
+        prefix = "route" if execute else "check"
+        job_id = f"{prefix}:{eff_route}:{eff_phase}"
+        target_dict = self.cfg.turtlebot_home_pose_m if eff_route == "return" else self.cfg.turtlebot_dock_b_pose_m
+        target = Pose3D(**target_dict, frame_id="map")
+        return await self.deliver(job_id=job_id, goal_pose=target, on_feedback=on_feedback)
 
     async def deliver(
         self,
@@ -793,7 +1051,7 @@ class ROS2TurtleBotAdapter(TurtleBotAdapter):
         on_feedback: FeedbackCallback | None = None,
     ) -> StepActionResult:
         if on_feedback:
-            await on_feedback(f"[ROS2 TurtleBot] `{self.action_name}` 자율주행 복귀 Goal 전송 중...")
+            await on_feedback(f"[ROS2 TurtleBot] `{self.action_name}` 자율주행 Goal 전송 중 ({job_id})...")
 
         ready = await asyncio.to_thread(self.action_client.wait_for_server, timeout_sec=3.0)
         if not ready:
@@ -843,3 +1101,9 @@ class ROS2TurtleBotAdapter(TurtleBotAdapter):
             except Exception:
                 pass
             self._active_goal_handle = None
+        try:
+            ready = await asyncio.to_thread(self.stop_client.wait_for_service, timeout_sec=0.5)
+            if ready:
+                await self.bridge.await_ros_future(self.stop_client.call_async(Trigger.Request()))
+        except Exception:
+            pass

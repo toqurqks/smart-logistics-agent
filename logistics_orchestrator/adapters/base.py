@@ -143,6 +143,27 @@ class RailAdapter(ABC):
     async def emergency_stop(self) -> None:
         """레일 즉시 정지."""
 
+    async def get_status(self) -> dict[str, object]:
+        """컨베이어 연결·운전·서보 상태 조회."""
+        return {
+            "connected": await self.is_ready(),
+            "mode": self.mode,
+            "running": False,
+            "angle": 135,
+            "transfer_sec": 4.0,
+            "message": f"{self.mode} 어댑터 기본 상태",
+        }
+
+    async def start(self, direction: str | None = None) -> dict[str, object]:
+        raise NotImplementedError(f"{self.mode} 어댑터는 연속 시작 제어를 지원하지 않습니다.")
+
+    async def stop(self) -> dict[str, object]:
+        await self.emergency_stop()
+        return {"ok": True, "mode": self.mode, "running": False, "message": "정지 요청 전송"}
+
+    async def set_servo(self, angle: int) -> dict[str, object]:
+        raise NotImplementedError(f"{self.mode} 어댑터는 서보 각도 제어를 지원하지 않습니다.")
+
 
 class SoArmAdapter(ABC):
     """STEP 05: SO-ARM(ACT/Diffusion 모방학습 정책) 추론 트리거 및 분류·적재."""
@@ -189,6 +210,39 @@ class TurtleBotAdapter(ABC):
     async def emergency_stop(self) -> None:
         """주행 목표 취소 및 정지."""
 
+    async def get_status(self) -> dict[str, object]:
+        """TurtleBot3 SLAM/Nav2 연결·dry_run·좌표 상태 조회."""
+        ready = await self.is_ready()
+        return {
+            "connected": ready,
+            "mode": self.mode,
+            "backend": self.mode,
+            "dry_run": True,
+            "busy": False,
+            "ros_domain_id": 36,
+            "map_file": "soarm_map.yaml",
+            "message": f"{self.mode} 어댑터 기본 상태",
+        }
+
+    async def check_route(self, route: str = "outbound") -> dict[str, object]:
+        """이동 없는 경로 사전 점검."""
+        return {"ok": True, "route": route, "message": f"[{self.mode}] {route} 무이동 점검 완료"}
+
+    async def align_at_a(self, apply: bool = False) -> dict[str, object]:
+        """A 지점 정지 LiDAR 정렬 점검."""
+        return {"ok": True, "applied": False, "message": f"[{self.mode}] A 정렬 점검 완료"}
+
+    async def run_route(
+        self,
+        route: str,
+        *,
+        execute: bool = False,
+        phase: str | None = None,
+        on_feedback: FeedbackCallback | None = None,
+    ) -> StepActionResult:
+        """출발(outbound) 또는 복귀(return) 경로 점검/실행."""
+        raise NotImplementedError(f"{self.mode} 어댑터는 단계별 경로 실행을 지원하지 않습니다.")
+
 
 @dataclass
 class AdapterBundle:
@@ -200,6 +254,7 @@ class AdapterBundle:
     soarm: SoArmAdapter
     turtlebot: TurtleBotAdapter
     shutdown_hooks: list[Callable[[], None]]
+    ros2_bridge: object | None = None
 
     def modes_summary(self) -> dict[str, str]:
         return {

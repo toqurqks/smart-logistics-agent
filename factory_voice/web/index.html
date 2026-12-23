@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BlockPilot · 블록 음성 제어</title><link rel="stylesheet" href="/style.css">
+<header><div class="wrap line"><strong><svg width="34" height="36" viewBox="0 0 34 36"><path fill="#659aff" d="M17 0 33 9 17 18 1 9Z"/><path fill="#225df4" d="M1 11 16 20V36L1 27Z"/><path fill="#163eb5" d="M33 11 18 20V36L33 27Z"/></svg>BlockPilot</strong><span class="pill">ROS 2 모의 서버</span></div></header>
+<main class="wrap">
+<h1>블록 음성 제어</h1>
+<p>색상과 수량을 말하면 그리퍼가 블록 한 개를 들어 올립니다.</p>
+<div class="grid">
+<section class="work">
+<div class="line"><h2>작업 시뮬레이션</h2><button id="reset"><span>↺</span> 초기화</button></div>
+<div class="scene">
+<svg viewBox="0 0 680 355" role="img" aria-label="컨베이어 위의 파란 블록 두 개와 빨간 블록 두 개, 이동식 그리퍼">
+<defs>
+<linearGradient id="metal" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#adc0d6"/></linearGradient>
+<linearGradient id="dark" x2="0" y2="1"><stop stop-color="#495f7b"/><stop offset="1" stop-color="#1b304f"/></linearGradient>
+<linearGradient id="blue" x2=".2" y2="1"><stop stop-color="#509aff"/><stop offset="1" stop-color="#1460ec"/></linearGradient>
+<linearGradient id="red" x2=".2" y2="1"><stop stop-color="#ff8176"/><stop offset="1" stop-color="#ee3a48"/></linearGradient>
+<pattern id="belt" width="34" height="50" patternUnits="userSpaceOnUse" patternTransform="skewX(-31)"><rect width="32" height="50" fill="#93a7bf"/></pattern>
+<pattern id="wheels" y="273" x="50" width="45" height="32" patternUnits="userSpaceOnUse"><circle cx="22" cy="16" r="12" fill="#172a44"/><circle cx="22" cy="16" r="9" fill="url(#metal)"/><circle cx="22" cy="16" r="4" fill="#52637c"/></pattern>
+<g id="cube" stroke-linejoin="round" stroke-width="2">
+<path d="M-35 0h54l16 -14h-54Z" fill="var(--top)" stroke="var(--top)"/>
+<path d="M19 0l16 -14v55L19 55Z" fill="var(--side)" stroke="var(--side)"/>
+<rect x="-36" y="-1" width="56" height="57" rx="3" fill="var(--face)"/>
+<path d="M-33 1h50" stroke="#ffffff60"/></g>
+</defs>
+<ellipse cx="340" cy="321" rx="295" ry="12" fill="#2b487c" opacity=".12"/>
+<path d="M101 290v28h44v-28M522 290v28h44v-28" fill="url(#dark)"/>
+<path d="M50 270l26-39h554l-18 39" fill="#61738a"/>
+<path d="M50 270l26-39h554l-18 39" fill="url(#belt)"/>
+<path d="M596 310l34-39v-40l-34 39" fill="#192f48"/>
+<rect x="40" y="267" width="570" height="44" rx="20" fill="url(#dark)"/>
+<rect x="50" y="273" width="540" height="32" rx="16" fill="url(#wheels)" style="transform:translateY(-1px)"/>
+<g id="blocks"></g>
+<rect x="42" y="26" width="596" height="24" rx="7" fill="url(#dark)"/>
+<path d="M56 36H625" stroke="#8495ae" stroke-width="5" stroke-linecap="round"/>
+<path d="M52 35h4m566 0h4" stroke="#e5edff" stroke-width="4"/>
+<g id="arm" transform="translate(340 0)">
+<rect x="-35" y="18" width="70" height="41" rx="8" fill="url(#metal)" stroke="#90a4bd"/>
+<rect x="-24" y="25" width="48" height="25" rx="5" fill="url(#dark)"/>
+<circle cx="0" cy="37" r="5" fill="#41edc4"/>
+<rect id="rod" x="-10" y="58" width="20" height="20" fill="#7288a0"/>
+<g id="hand" transform="translate(0 78)">
+<g fill="none" stroke="url(#dark)" stroke-width="12" stroke-linejoin="round">
+<path id="left" d="M-21 18l-24 22v34h8"/><path id="right" d="M21 18l24 22v34h-8"/></g>
+<rect x="-34" y="-5" width="68" height="32" rx="7" fill="url(#metal)" stroke="#91a6c2"/>
+<rect x="-24" y="3" width="48" height="15" rx="4" fill="#2d65ec"/>
+<path d="M-9 7v7m9-7v7m9-7v7" stroke="white" stroke-width="3"/></g></g>
+</svg>
+</div>
+<div class="line foot"><div><i></i>파랑 2개　<i class="red"></i>빨강 2개</div><b id="state">대기 중</b></div>
+</section>
+<section class="control"><h2>명령 입력</h2>
+<button id="mic" aria-label="녹음 시작"><svg width="36" height="36" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><rect x="11" y="3" width="10" height="17" rx="5"/><path d="M6 14a10 10 0 0 0 20 0M16 24v5m-4 0h8"/></svg></button>
+<div id="hint" aria-live="polite">마이크를 눌러 말하세요</div>
+<form><input maxlength="150" aria-label="직접 입력" placeholder="명령어를 직접 입력하세요" required><button aria-label="명령 전송"><svg viewBox="0 0 24 24" width="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 10 21 3l-7 18-3-8Z M11 13 21 3"/></svg></button></form>
+<h3>빠른 명령</h3>
+<button class="quick"><i></i>파란 블록 하나 들어</button>
+<button class="quick"><i class="red"></i>빨간 블록 하나 들어</button>
+<button class="quick" id="drop" disabled>↓　블록 내려놓기</button>
+</section></div>
+<section class="history"><div class="line"><h2>명령 기록 <small>0</small></h2><button id="clear">기록 지우기</button></div>
+<div id="log"></div><div id="empty">아직 실행한 명령이 없습니다.</div></section>
+</main><script src="/app.js"></script></html>

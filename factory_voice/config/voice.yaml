@@ -1,0 +1,13 @@
+voice_trigger:
+  ros__parameters:
+    discovery_sec: 2.0
+    response_sec: 5.0
+voice_stt:
+  ros__parameters:
+    model: small
+    compute: cpu
+    device: -1
+mock_server:
+  ros__parameters:
+    accept: true
+    delay_sec: 0.0

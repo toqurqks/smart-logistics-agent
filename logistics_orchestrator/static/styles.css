@@ -449,6 +449,36 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   opacity: 0.88;
 }
 
+/* Voice / LLM Command Bar */
+.voice-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.voice-bar input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 11px;
+  font-size: 13px;
+}
+.voice-feedback {
+  margin-top: 8px;
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--text-2);
+}
+.voice-feedback.ok { background: var(--green-bg); border-color: var(--green-border); color: #166534; }
+.voice-feedback.warn { background: var(--amber-bg); border-color: var(--amber-border); color: #92400e; }
+.voice-feedback.err { background: var(--red-bg); border-color: var(--red-border); color: #b91c1c; }
+.mic-recording {
+  background: var(--red-bg) !important;
+  color: #b91c1c !important;
+  border-color: var(--red-border) !important;
+}
+
 .divider-row {
   display: flex;
   flex-wrap: wrap;
@@ -731,6 +761,7 @@ th {
 }
 
 .wp-motion-j { color: var(--blue); font-weight: 700; font-family: var(--font-mono); }
+.wp-motion-c { color: #7c3aed; font-weight: 700; font-family: var(--font-mono); }
 .wp-motion-l { color: var(--teal-hover); font-weight: 700; font-family: var(--font-mono); }
 .wp-motion-io { color: #b45309; font-weight: 700; font-family: var(--font-mono); }
 

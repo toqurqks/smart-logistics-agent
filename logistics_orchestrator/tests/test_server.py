@@ -67,7 +67,29 @@ def test_full_manual_workflow_with_turtlebot_on() -> None:
 
         logs = client.get("/api/v1/logs").json()
         stages = {entry["stage"] for entry in logs}
-        assert {"DETECTING", "DOBOT_PICK_PLACE", "RAIL_TRANSFER", "SOARM_SORT", "TURTLEBOT_DELIVERY", "COMPLETED"} <= stages
+        assert {
+            "DETECTING",
+            "DOBOT_PICK_PLACE",
+            "RAIL_TRANSFER",
+            "TURTLEBOT_OUTBOUND",
+            "SOARM_SORT",
+            "TURTLEBOT_DELIVERY",
+            "COMPLETED",
+        } <= stages
+        # 순서 검증: RAIL_TRANSFER -> TURTLEBOT_OUTBOUND -> SOARM_SORT -> TURTLEBOT_DELIVERY -> COMPLETED
+        seq = [e["stage"] for e in logs if e["stage"] in {
+            "RAIL_TRANSFER", "TURTLEBOT_OUTBOUND", "SOARM_SORT", "TURTLEBOT_DELIVERY", "COMPLETED"
+        }]
+        first_idx = {s: seq.index(s) for s in [
+            "RAIL_TRANSFER", "TURTLEBOT_OUTBOUND", "SOARM_SORT", "TURTLEBOT_DELIVERY", "COMPLETED"
+        ]}
+        assert (
+            first_idx["RAIL_TRANSFER"]
+            < first_idx["TURTLEBOT_OUTBOUND"]
+            < first_idx["SOARM_SORT"]
+            < first_idx["TURTLEBOT_DELIVERY"]
+            < first_idx["COMPLETED"]
+        )
 
 
 def test_turtlebot_toggle_off_skips_delivery() -> None:
@@ -102,7 +124,69 @@ def test_turtlebot_toggle_off_skips_delivery() -> None:
         logs = client.get("/api/v1/logs").json()
         stages = {entry["stage"] for entry in logs}
         assert "SOARM_SORT" in stages
+        assert "TURTLEBOT_OUTBOUND" not in stages
         assert "TURTLEBOT_DELIVERY" not in stages
+
+
+def test_round_trip_two_cycles_and_outbound_failure_blocks_soarm() -> None:
+    app = create_app(ServerConfig(default_adapter_mode="mock", enable_turtlebot_step=True))
+    with TestClient(app) as client:
+        # 1) 2사이클 왕복 시나리오: return 완료 후 다음 사이클 DETECTING -> DOBOT_PICK_PLACE 자동 시작
+        client.patch(
+            "/api/v1/mock/config",
+            json={
+                "step_delay_sec": 0.05,
+                "fail_stage": None,
+                "override_camera_x": 0.05,
+                "override_camera_y": -0.03,
+                "override_camera_z": 0.45,
+            },
+        )
+        res = client.post("/api/v1/workflow/manual-trigger", json={"target_color": "RED", "quantity": 2})
+        assert res.status_code == 200
+        final = _wait_until_terminal(client, timeout_sec=10.0)
+        assert final["state"] == "COMPLETED"
+
+        logs = client.get("/api/v1/logs", params={"limit": 300}).json()
+        expected_cycle = [
+            "DETECTING",
+            "DOBOT_PICK_PLACE",
+            "RAIL_TRANSFER",
+            "TURTLEBOT_OUTBOUND",
+            "SOARM_SORT",
+            "TURTLEBOT_DELIVERY",
+        ]
+        collapsed: list[str] = []
+        for entry in logs:
+            st = entry["stage"]
+            if st in expected_cycle and (not collapsed or collapsed[-1] != st):
+                collapsed.append(st)
+        assert collapsed == expected_cycle * 2
+
+        # 2) Reset 후 outbound 실패 주입 시 SO-ARM이 절대 실행되지 않아야 함
+        assert client.post("/api/v1/workflow/reset").status_code == 200
+        client.patch(
+            "/api/v1/mock/config",
+            json={
+                "step_delay_sec": 0.05,
+                "fail_stage": "TURTLEBOT_OUTBOUND",
+                "override_camera_x": 0.05,
+                "override_camera_y": -0.03,
+                "override_camera_z": 0.45,
+            },
+        )
+        res2 = client.post("/api/v1/workflow/manual-trigger", json={"target_color": "BLUE", "quantity": 1})
+        assert res2.status_code == 200
+        final2 = _wait_until_terminal(client, timeout_sec=5.0)
+        assert final2["state"] == "ERROR"
+        assert "outbound" in (final2["last_error"] or "")
+
+        logs2 = client.get("/api/v1/logs", params={"limit": 300}).json()
+        # 두 번째 job 수락 이후 로그만 검사
+        last_sys_idx = max(i for i, e in enumerate(logs2) if e["stage"] == "SYSTEM" and "작업 수락" in e["message"])
+        job2_stages = {e["stage"] for e in logs2[last_sys_idx:]}
+        assert "TURTLEBOT_OUTBOUND" in job2_stages
+        assert "SOARM_SORT" not in job2_stages
 
 
 def test_failure_blocks_new_jobs_until_reset() -> None:
@@ -267,20 +351,30 @@ def test_calibration_solve_tuning_and_dobot_movej_movel_plan() -> None:
             assert solved["rmse_mm"] < 0.05
             assert abs(solved["det_rotation"] - 1.0) < 1e-4
 
-            # 2. 허공 안전 테스트 (+30mm) + 미세 보정 (+2, -1, 0 mm) 적용
+            # 2. 허공 안전 테스트 (+30mm) + 미세 보정 (+2, -1, 0 mm) + 고정 컨베이어 좌표 적용
             tune_res = client.patch(
                 "/api/v1/calibration/tuning",
                 json={
                     "fine_offset_mm": [2.0, -1.0, 0.0],
                     "approach_height_mm": 55.0,
                     "hover_test_offset_mm": 30.0,
+                    "conveyor_place_pose_mm": [240.0, 40.0, 45.0],
+                    "movec_fallback_policy": "stop",
                     "persist": False,
                 },
             )
             assert tune_res.status_code == 200
             assert tune_res.json()["hover_test_offset_mm"] == 30.0
+            assert tune_res.json()["conveyor_place_pose_mm"] == [240.0, 40.0, 45.0]
+            assert tune_res.json()["movec_fallback_policy"] == "stop"
 
-            # 3. 지시된 블록(RED) MoveJ / MoveL 픽킹 경로 생성 검증
+            bad_policy = client.patch(
+                "/api/v1/calibration/tuning",
+                json={"movec_fallback_policy": "invalid", "persist": False},
+            )
+            assert bad_policy.status_code == 422
+
+            # 3. 지시된 블록(RED) MoveL -> MoveL -> MoveL 픽킹 경로 생성 검증
             # Mock 기본 카메라 좌표: (0.05, -0.03, 0.45) -> 변환 (250, -50, 30) + fine(2,-1,0) + hover(0,0,30) = (252, -51, 60)mm
             plan_res = client.post(
                 "/api/v1/dobot/plan-pick",
@@ -299,16 +393,58 @@ def test_calibration_solve_tuning_and_dobot_movej_movel_plan() -> None:
             assert abs(mm["z_mm"] - 60.0) < 0.5
 
             wps = plan["waypoints"]
-            assert len(wps) == 8
+            assert len(wps) == 9
             assert [w["motion"] for w in wps] == [
-                "MoveJ", "MoveL", "IO_WAIT", "MoveL",
-                "MoveJ", "MoveL", "IO_WAIT", "MoveL",
+                "MoveL", "MoveL", "MoveL", "IO_WAIT", "MoveL",
+                "MoveL", "MoveL", "IO_WAIT", "MoveL",
             ]
-            # 접근 상공은 파지 위치보다 +55mm 높아야 함 (60 + 55 = 115mm)
+            # 고도 상승 및 수평 이동은 안전 고도(60 + 55 = 115mm)에서 수행되어야 함
             assert abs(wps[0]["z_mm"] - 115.0) < 0.5
-            assert abs(wps[1]["z_mm"] - 60.0) < 0.5
-            assert wps[2]["suction"] is True
-            assert wps[6]["suction"] is False
+            assert abs(wps[1]["z_mm"] - 115.0) < 0.5
+            assert wps[1]["cir_x_mm"] is None
+            assert abs(wps[2]["z_mm"] - 60.0) < 0.5
+            assert wps[3]["suction"] is True
+            assert wps[5]["cir_x_mm"] is None
+            assert abs(wps[5]["z_mm"] - 115.0) < 0.5
+            assert abs(wps[6]["x_mm"] - 240.0) < 0.5
+            assert abs(wps[6]["y_mm"] - 40.0) < 0.5
+            assert abs(wps[6]["z_mm"] - 45.0) < 0.5
+            assert wps[7]["suction"] is False
+
+            # 3-B. fine_offset을 변환 행렬에 영구 반영(bake) 후 결과 동일성 및 fine_offset=0 확인
+            from core.calibration import camera_to_dobot
+            from models.schemas import Pose3D
+
+            cam_sample = Pose3D(x=0.05, y=-0.03, z=0.45, frame_id="camera_color_optical_frame")
+            before_bake = camera_to_dobot(cam_sample, enforce_workspace_limits=False, include_hover_offset=False)
+            baked = calibration_manager.bake_fine_offset_into_matrix(persist=False)
+            assert baked["fine_offset_mm"] == [0.0, 0.0, 0.0]
+            after_bake = camera_to_dobot(cam_sample, enforce_workspace_limits=False, include_hover_offset=False)
+            assert abs(before_bake.x - after_bake.x) < 1e-6
+            assert abs(before_bake.y - after_bake.y) < 1e-6
+            assert abs(before_bake.z - after_bake.z) < 1e-6
+
+            # 3-C. 고정 파지 Z (57.0mm) 활성화 시 카메라 깊이가 크게 변해도 Z = 57.0 + hover로 고정
+            fixed_res = client.patch(
+                "/api/v1/calibration/tuning",
+                json={"use_fixed_pick_z": True, "fixed_pick_z_mm": 57.0, "persist": False},
+            )
+            assert fixed_res.status_code == 200
+            assert fixed_res.json()["use_fixed_pick_z"] is True
+            assert fixed_res.json()["fixed_pick_z_mm"] == 57.0
+
+            for cam_z in (0.40, 0.60):
+                p_res = client.post(
+                    "/api/v1/dobot/plan-pick",
+                    json={
+                        "target_color": "RED",
+                        "camera_pose": {"x": 0.05, "y": -0.03, "z": cam_z, "frame_id": "camera_color_optical_frame"},
+                        "include_place_sequence": False,
+                    },
+                )
+                assert p_res.status_code == 200
+                # hover_test_offset_mm = 30.0 -> 57.0 + 30.0 = 87.0mm
+                assert abs(p_res.json()["dobot_pick_pose_mm"]["z_mm"] - 87.0) < 0.01
 
             # 4. Depth <= 0 비정상 카메라 좌표 차단 확인 (422)
             bad_res = client.post(

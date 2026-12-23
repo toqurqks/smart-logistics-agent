@@ -214,3 +214,25 @@ def test_roi_filters_out_detections_outside_workspace() -> None:
     assert len(dets) == 1
     assert dets[0].color_label == "RED"
 
+
+def test_hsv_fallback_prefers_real_blue_block_over_small_speck_and_uses_centroid() -> None:
+    cfg = VisionConfig(detector_mode="hsv", hsv_min_area_px=200)
+    intr = _sample_intrinsics()
+    color_bgr = np.zeros((480, 640, 3), dtype=np.uint8)
+    # 작은 직사각형 파란 반사광(fill_ratio=1.0, 면적 약 256 px²)
+    color_bgr[60:76, 60:76] = (235, 50, 15)
+    # 실제 파란 블록(면적이 큰 L자형/약간 불규칙한 파란 영역, ~1800 px²)
+    color_bgr[200:250, 300:340] = (235, 50, 15)
+    color_bgr[200:215, 325:340] = 0
+    depth_raw = np.full((480, 640), 500, dtype=np.uint16)
+
+    detector = YoloDepthDetector(cfg)
+    frame = RGBDFrame(color_bgr=color_bgr, depth_raw=depth_raw, depth_scale=0.001, intrinsics=intr)
+    dets = detector.detect_frame(frame, target_color="BLUE")
+    assert len(dets) == 2
+    best = dets[0]
+    assert best.color_label == "BLUE"
+    assert best.bbox_xyxy[0] >= 295 and best.bbox_xyxy[2] <= 345
+    # 잘린 우상단 반대쪽(좌하단)으로 무게중심이 치우쳐야 함
+    assert best.center_px[0] < 320 and best.center_px[1] > 224
+

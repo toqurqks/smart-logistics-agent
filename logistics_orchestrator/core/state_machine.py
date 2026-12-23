@@ -6,9 +6,10 @@ PDF 4~6페이지의 전체 물류 공정 및 ROS 2 Action 기반 순차 제어�
    -> DETECTING (Depth 카메라 인식 + Dobot 좌표 변환)
    -> DOBOT_PICK_PLACE (Dobot 피킹 및 컨베이어 시작점 적재)
    -> RAIL_TRANSFER (컨베이어 벨트 이송)
-   -> SOARM_SORT (SO-ARM ACT/Diffusion 모방학습 추론 트리거 및 분류)
-   -> [선택] TURTLEBOT_DELIVERY (TurtleBot 자율주행 복귀, 설정값으로 ON/OFF)
-   -> COMPLETED
+   -> [선택] TURTLEBOT_OUTBOUND (1번 이동: start -> point1 -> point2 -> goal, 도착 확인)
+   -> SOARM_SORT (SO-ARM ACT/Diffusion 모방학습 추론 트리거 및 적재)
+   -> [선택] TURTLEBOT_DELIVERY (2번 복귀: goal -> point2 -> point1 -> start, 복귀 확인)
+   -> [다음 사이클: DETECTING -> DOBOT_PICK_PLACE ...] -> COMPLETED
 
 실패/타임아웃/장비 미준비 시 즉시 후속 공정을 중단하고 ERROR로 전환하며,
 사용자 비상 정지 시 모든 장비에 emergency_stop()을 전송하고 ABORTED로 전환합니다.
@@ -24,7 +25,13 @@ from typing import Any
 
 from adapters.base import AdapterBundle
 from config import ServerConfig
-from core.calibration import WorkspaceRangeError, camera_to_dobot, is_calibrated, pose_m_to_dobot_mm
+from core.calibration import (
+    WorkspaceRangeError,
+    calibration_manager,
+    camera_to_dobot,
+    is_calibrated,
+    pose_m_to_dobot_mm,
+)
 from models.schemas import (
     CoordinatorStatus,
     JobRecord,
@@ -50,10 +57,12 @@ class FactoryCoordinator:
         cfg: ServerConfig,
         adapters: AdapterBundle,
         broadcast_fn: BroadcastFn | None = None,
+        robodk_twin: Any | None = None,
     ) -> None:
         self.cfg = cfg
         self.adapters = adapters
         self._broadcast_fn = broadcast_fn
+        self.robodk_twin = robodk_twin
 
         self.state: WorkflowState = WorkflowState.IDLE
         self.active_job_id: str | None = None
@@ -182,17 +191,74 @@ class FactoryCoordinator:
 
     async def set_turtlebot_enabled(self, enabled: bool) -> CoordinatorStatus:
         self.cfg.enable_turtlebot_step = enabled
-        label = "활성화(6단계 전체 수행)" if enabled else "비활성화(SO-ARM 분류 후 완료)"
+        label = "활성화(7단계 왕복: 출발+SO-ARM+복귀)" if enabled else "비활성화(SO-ARM 분류 후 완료)"
         await self._emit_log("INFO", "CONFIG", f"TurtleBot 운반 단계 설정 변경: {label}")
         return self.get_status()
 
     async def _stop_all_devices(self) -> None:
+        if self.robodk_twin is not None:
+            try:
+                self.robodk_twin.emergency_stop()
+            except Exception:
+                pass
         await asyncio.gather(
             self.adapters.dobot.emergency_stop(),
             self.adapters.rail.emergency_stop(),
             self.adapters.soarm.emergency_stop(),
             self.adapters.turtlebot.emergency_stop(),
             return_exceptions=True,
+        )
+
+    async def _run_with_twin(self, device_coro: Awaitable[Any], twin_coro: Awaitable[Any] | None) -> Any:
+        """실제 장비 작업과 RoboDK 디지털 트윈 애니메이션을 병렬 실행하되 트윈 실패는 무시합니다."""
+        if twin_coro is None or self.robodk_twin is None or not getattr(self.robodk_twin, "enabled", False):
+            if asyncio.iscoroutine(twin_coro):
+                twin_coro.close()
+            return await device_coro
+
+        twin_task = asyncio.create_task(twin_coro)  # type: ignore[arg-type]
+        try:
+            dev_res = await device_coro
+        except BaseException:
+            if not twin_task.done():
+                self.robodk_twin.emergency_stop()
+                twin_task.cancel()
+            raise
+        if not twin_task.done():
+            try:
+                await twin_task
+            except Exception:
+                pass
+        return dev_res
+
+    async def _run_turtlebot_leg(
+        self,
+        route: str,
+        job_id: str,
+        goal_pose: Pose3D,
+        stage_name: str,
+        twin_coro: Awaitable[Any] | None,
+    ) -> Any:
+        """TurtleBot 왕복 한 구간(outbound/return)을 실행하며 미구현 어댑터는 deliver()로 폴백합니다."""
+
+        async def _call_leg() -> Any:
+            fb = lambda m: self._emit_log("INFO", stage_name, m)
+            try:
+                return await self.adapters.turtlebot.run_route(
+                    route,
+                    execute=True,
+                    on_feedback=fb,
+                )
+            except NotImplementedError:
+                return await self.adapters.turtlebot.deliver(
+                    job_id=f"route:{route}:{job_id}",
+                    goal_pose=goal_pose,
+                    on_feedback=fb,
+                )
+
+        return await asyncio.wait_for(
+            self._run_with_twin(_call_leg(), twin_coro),
+            timeout=self.cfg.timeout_turtlebot_sec,
         )
 
     async def _run_pipeline(self, req: WorkflowRequest) -> None:
@@ -253,26 +319,44 @@ class FactoryCoordinator:
                     ),
                 )
 
+                if self.robodk_twin is not None and getattr(self.robodk_twin, "enabled", False):
+                    try:
+                        await self.robodk_twin.prepare_cycle(vision_res.color_label)
+                    except Exception:
+                        pass
+
                 # =============================================================
                 # STEP 03: Dobot Pick & Place -> 컨베이어 벨트 시작점 적재
                 # =============================================================
                 if not await self.adapters.dobot.is_ready():
                     raise RuntimeError("Dobot 장비가 준비 상태가 아닙니다.")
 
-                rail_drop_pose = Pose3D(
-                    **self.cfg.rail_drop_pose_m,
-                    frame_id="dobot_base_frame",
-                )
+                rail_drop_pose = calibration_manager.get_conveyor_place_pose_m()
                 await self._set_state(
                     WorkflowState.DOBOT_PICK_PLACE,
                     f"{prefix}Dobot Pick & Place 실행 중 (컨베이어 시작점 적재)...",
                 )
+                async def _on_dobot_fb(msg: str) -> None:
+                    if self.robodk_twin is not None and hasattr(self.robodk_twin, "set_live_suction"):
+                        if "GRASPING" in msg:
+                            self.robodk_twin.set_live_suction(True, target_color=vision_res.color_label)
+                        elif "RELEASING" in msg:
+                            self.robodk_twin.set_live_suction(False, target_color=vision_res.color_label)
+                    await self._emit_log("INFO", WorkflowState.DOBOT_PICK_PLACE.value, msg)
+
                 dobot_res = await asyncio.wait_for(
-                    self.adapters.dobot.pick_and_place(
-                        job_id=req.job_id,
-                        pick_pose=dobot_pick_pose,
-                        place_pose=rail_drop_pose,
-                        on_feedback=lambda m: self._emit_log("INFO", WorkflowState.DOBOT_PICK_PLACE.value, m),
+                    self._run_with_twin(
+                        self.adapters.dobot.pick_and_place(
+                            job_id=req.job_id,
+                            pick_pose=dobot_pick_pose,
+                            place_pose=rail_drop_pose,
+                            on_feedback=_on_dobot_fb,
+                        ),
+                        (
+                            self.robodk_twin.run_dobot_pick_place(vision_res.color_label, include_place=True)
+                            if self.robodk_twin is not None
+                            else None
+                        ),
                     ),
                     timeout=self.cfg.timeout_dobot_sec,
                 )
@@ -291,10 +375,20 @@ class FactoryCoordinator:
                     f"{prefix}컨베이어 벨트 이송 중 (반대편 SO-ARM 분류 구역으로 이동)...",
                 )
                 rail_res = await asyncio.wait_for(
-                    self.adapters.rail.transfer(
-                        job_id=req.job_id,
-                        target_zone="SOARM_SORT_ZONE",
-                        on_feedback=lambda m: self._emit_log("INFO", WorkflowState.RAIL_TRANSFER.value, m),
+                    self._run_with_twin(
+                        self.adapters.rail.transfer(
+                            job_id=req.job_id,
+                            target_zone="SOARM_SORT_ZONE",
+                            on_feedback=lambda m: self._emit_log("INFO", WorkflowState.RAIL_TRANSFER.value, m),
+                        ),
+                        (
+                            self.robodk_twin.run_rail_transfer(
+                                vision_res.color_label,
+                                move_waffle_to_dock=not self.cfg.enable_turtlebot_step,
+                            )
+                            if self.robodk_twin is not None
+                            else None
+                        ),
                     ),
                     timeout=self.cfg.timeout_rail_sec,
                 )
@@ -303,20 +397,58 @@ class FactoryCoordinator:
                 await self._emit_log("SUCCESS", WorkflowState.RAIL_TRANSFER.value, f"{prefix}{rail_res.message}")
 
                 # =============================================================
-                # STEP 05: SO-ARM 모방학습(ACT/Diffusion) 추론 트리거 및 분류
+                # STEP 04-B (설정값 ON/OFF): TurtleBot3 1번 이동 (start -> point1 -> point2 -> goal)
+                # =============================================================
+                if self.cfg.enable_turtlebot_step:
+                    if not await self.adapters.turtlebot.is_ready():
+                        raise RuntimeError("TurtleBot3가 대기/준비 상태가 아닙니다.")
+
+                    dock_goal_pose = Pose3D(**self.cfg.turtlebot_dock_b_pose_m, frame_id="map")
+                    await self._set_state(
+                        WorkflowState.TURTLEBOT_OUTBOUND,
+                        f"{prefix}TurtleBot3 1번 이동 중 (start → point1 → point2 → goal)...",
+                    )
+                    out_res = await self._run_turtlebot_leg(
+                        route="outbound",
+                        job_id=req.job_id,
+                        goal_pose=dock_goal_pose,
+                        stage_name=WorkflowState.TURTLEBOT_OUTBOUND.value,
+                        twin_coro=(
+                            self.robodk_twin.run_rail_transfer(None, move_waffle_to_dock=True)
+                            if self.robodk_twin is not None
+                            else None
+                        ),
+                    )
+                    if not out_res.success:
+                        raise RuntimeError(f"TurtleBot3 1번 이동(outbound) 실패: {out_res.message}")
+                    await self._emit_log(
+                        "SUCCESS",
+                        WorkflowState.TURTLEBOT_OUTBOUND.value,
+                        f"{prefix}TurtleBot3 1번 이동(start→goal) 완료 확인 → SO-ARM 적재 진행 ({out_res.message})",
+                    )
+
+                # =============================================================
+                # STEP 05: SO-ARM 모방학습(ACT/Diffusion) 추론 트리거 및 적재
                 # =============================================================
                 if not await self.adapters.soarm.is_ready():
                     raise RuntimeError("SO-ARM 장비가 준비 상태가 아닙니다.")
 
                 await self._set_state(
                     WorkflowState.SOARM_SORT,
-                    f"{prefix}컨베이어 이송 완료 -> SO-ARM(ACT/Diffusion) 추론 트리거 전송 중...",
+                    f"{prefix}TurtleBot 도착 확인 -> SO-ARM(ACT/Diffusion) 추론 트리거 및 적재 중...",
                 )
                 soarm_res = await asyncio.wait_for(
-                    self.adapters.soarm.trigger_sort(
-                        job_id=req.job_id,
-                        color_label=vision_res.color_label,
-                        on_feedback=lambda m: self._emit_log("INFO", WorkflowState.SOARM_SORT.value, m),
+                    self._run_with_twin(
+                        self.adapters.soarm.trigger_sort(
+                            job_id=req.job_id,
+                            color_label=vision_res.color_label,
+                            on_feedback=lambda m: self._emit_log("INFO", WorkflowState.SOARM_SORT.value, m),
+                        ),
+                        (
+                            self.robodk_twin.run_soarm_sort(vision_res.color_label)
+                            if self.robodk_twin is not None
+                            else None
+                        ),
                     ),
                     timeout=self.cfg.timeout_soarm_sec,
                 )
@@ -325,7 +457,7 @@ class FactoryCoordinator:
                 await self._emit_log("SUCCESS", WorkflowState.SOARM_SORT.value, f"{prefix}{soarm_res.message}")
 
                 # =============================================================
-                # STEP 06 (설정값 ON/OFF): TurtleBot3 지정 구역 자율주행 복귀
+                # STEP 06 (설정값 ON/OFF): TurtleBot3 2번 복귀 (goal -> point2 -> point1 -> start)
                 # =============================================================
                 if self.cfg.enable_turtlebot_step:
                     if not await self.adapters.turtlebot.is_ready():
@@ -334,26 +466,36 @@ class FactoryCoordinator:
                     home_pose = Pose3D(**self.cfg.turtlebot_home_pose_m, frame_id="map")
                     await self._set_state(
                         WorkflowState.TURTLEBOT_DELIVERY,
-                        f"{prefix}TurtleBot3 적재 검증 및 Dobot 지정 도착점 복귀 중...",
+                        f"{prefix}TurtleBot3 2번 복귀 이동 중 (goal → point2 → point1 → start)...",
                     )
-                    tb_res = await asyncio.wait_for(
-                        self.adapters.turtlebot.deliver(
-                            job_id=req.job_id,
-                            goal_pose=home_pose,
-                            on_feedback=lambda m: self._emit_log(
-                                "INFO", WorkflowState.TURTLEBOT_DELIVERY.value, m
-                            ),
+                    tb_res = await self._run_turtlebot_leg(
+                        route="return",
+                        job_id=req.job_id,
+                        goal_pose=home_pose,
+                        stage_name=WorkflowState.TURTLEBOT_DELIVERY.value,
+                        twin_coro=(
+                            self.robodk_twin.run_turtlebot_return()
+                            if self.robodk_twin is not None
+                            else None
                         ),
-                        timeout=self.cfg.timeout_turtlebot_sec,
                     )
                     if not tb_res.success:
-                        raise RuntimeError(f"TurtleBot3 운반 실패: {tb_res.message}")
-                    await self._emit_log("SUCCESS", WorkflowState.TURTLEBOT_DELIVERY.value, f"{prefix}{tb_res.message}")
+                        raise RuntimeError(f"TurtleBot3 2번 복귀(return) 실패: {tb_res.message}")
+                    next_note = (
+                        " → 다음 사이클 Dobot 피킹 시작"
+                        if cycle < req.quantity
+                        else ""
+                    )
+                    await self._emit_log(
+                        "SUCCESS",
+                        WorkflowState.TURTLEBOT_DELIVERY.value,
+                        f"{prefix}TurtleBot3 2번 복귀(goal→start) 완료{next_note} ({tb_res.message})",
+                    )
                 else:
                     await self._emit_log(
                         "INFO",
                         "SYSTEM",
-                        f"{prefix}TurtleBot 단계가 설정에서 비활성화되어 생략합니다.",
+                        f"{prefix}TurtleBot 왕복 단계가 설정에서 비활성화되어 생략합니다.",
                     )
 
             duration = round(time.monotonic() - started_mono, 2)

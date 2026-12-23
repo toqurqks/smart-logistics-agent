@@ -340,7 +340,7 @@ class MockDobotAdapter(DobotAdapter):
         for wp in waypoints:
             if on_feedback:
                 await on_feedback(f"[Mock Dobot] {wp.get('name')}: {wp.get('command')}")
-            if wp.get("motion") in {"MoveJ", "MoveL"}:
+            if wp.get("motion") in {"MoveJ", "MoveL", "MoveC"}:
                 self._mock_pose["x_mm"] = float(wp["x_mm"])  # type: ignore[arg-type]
                 self._mock_pose["y_mm"] = float(wp["y_mm"])  # type: ignore[arg-type]
                 self._mock_pose["z_mm"] = float(wp["z_mm"])  # type: ignore[arg-type]
@@ -351,7 +351,7 @@ class MockDobotAdapter(DobotAdapter):
         return StepActionResult(
             success=True,
             stage="DOBOT_PICK_PLACE",
-            message=f"[Mock Dobot] MoveJ/MoveL {len(waypoints)}단계 시뮬레이션 완료",
+            message=f"[Mock Dobot] MoveL {len(waypoints)}단계 시뮬레이션 완료",
             details={"executed_steps": len(waypoints), "final_pose": await self.get_current_pose()},
         )
 
@@ -369,9 +369,9 @@ class MockDobotAdapter(DobotAdapter):
         await _simulate_work(
             cfg.step_delay_sec,
             [
-                f"[Mock Dobot] 목표 상공 이동 중 (x={pick_mm['x_mm']}mm, y={pick_mm['y_mm']}mm, z={pick_mm['z_mm']}mm)",
-                "[Mock Dobot] 물체 파지(Suction/Gripper ON) 및 상승 중...",
-                f"[Mock Dobot] 컨베이어 시작점 이동 및 적재 중 (x={place_mm['x_mm']}mm, y={place_mm['y_mm']}mm)",
+                f"[Mock Dobot] MoveL(상승) -> MoveL(수평 이동) -> MoveL(하강) (x={pick_mm['x_mm']}mm, y={pick_mm['y_mm']}mm, z={pick_mm['z_mm']}mm)",
+                "[Mock Dobot] 물체 파지(Suction/Gripper ON) 및 MoveL 안전 고도 상승 중...",
+                f"[Mock Dobot] MoveL(수평 이동) -> MoveL(하강) 고정 컨베이어 적재 중 (x={place_mm['x_mm']}mm, y={place_mm['y_mm']}mm, z={place_mm['z_mm']}mm)",
             ],
             on_feedback,
         )
@@ -399,26 +399,64 @@ class MockRailAdapter(RailAdapter):
 
     def __init__(self, runtime: MockRuntimeState) -> None:
         self.runtime = runtime
+        self._running: bool = False
+        self._direction: str = "CCW"
+        self._angle: int = 135
+        self._transfer_sec: float = 4.0
 
     async def is_ready(self) -> bool:
         return True
+
+    async def get_status(self) -> dict[str, object]:
+        return {
+            "connected": True,
+            "mode": self.mode,
+            "host": "mock://rail",
+            "port": 0,
+            "running": self._running,
+            "direction": self._direction,
+            "angle": self._angle,
+            "transfer_sec": self._transfer_sec,
+            "message": "[Mock Rail] 가상 컨베이어 연결됨",
+        }
+
+    async def start(self, direction: str | None = None) -> dict[str, object]:
+        self._running = True
+        if direction:
+            self._direction = "CW" if direction.upper() == "CW" else "CCW"
+        return {"ok": True, "mode": self.mode, "running": True, "direction": self._direction, "message": f"[Mock Rail] 연속 가동 시작 ({self._direction})"}
+
+    async def stop(self) -> dict[str, object]:
+        self._running = False
+        return {"ok": True, "mode": self.mode, "running": False, "message": "[Mock Rail] 정지 완료"}
+
+    async def set_servo(self, angle: int) -> dict[str, object]:
+        self._angle = max(90, min(180, int(angle)))
+        return {"ok": True, "mode": self.mode, "angle": self._angle, "message": f"[Mock Rail] 서보 {self._angle}°"}
 
     async def transfer(
         self,
         job_id: str,
         target_zone: str = "SOARM_SORT_ZONE",
         on_feedback: FeedbackCallback | None = None,
+        duration_sec: float | None = None,
+        direction: str | None = None,
     ) -> StepActionResult:
         cfg = self.runtime.config
-        await _simulate_work(
-            cfg.step_delay_sec,
-            [
-                "[Mock Rail] 컨베이어 벨트 구동 시작 (시작점 -> 분류 구역)",
-                f"[Mock Rail] 물체 이송 중... 목표 구역: {target_zone} (진행률 50%)",
-                f"[Mock Rail] {target_zone} 종점 도달 센서 감지 -> 벨트 정지",
-            ],
-            on_feedback,
-        )
+        delay = float(duration_sec) if duration_sec is not None else cfg.step_delay_sec
+        self._running = True
+        try:
+            await _simulate_work(
+                min(delay, 5.0),
+                [
+                    "[Mock Rail] 컨베이어 벨트 구동 시작 (시작점 -> 분류 구역)",
+                    f"[Mock Rail] 물체 이송 중... 목표 구역: {target_zone} (진행률 50%)",
+                    f"[Mock Rail] {target_zone} 종점 도달 센서 감지 -> 벨트 정지",
+                ],
+                on_feedback,
+            )
+        finally:
+            self._running = False
 
         if cfg.fail_stage == "RAIL_TRANSFER":
             return StepActionResult(
@@ -435,6 +473,7 @@ class MockRailAdapter(RailAdapter):
         )
 
     async def emergency_stop(self) -> None:
+        self._running = False
         return None
 
 
@@ -499,29 +538,105 @@ class MockTurtleBotAdapter(TurtleBotAdapter):
         on_feedback: FeedbackCallback | None = None,
     ) -> StepActionResult:
         cfg = self.runtime.config
+        is_outbound = str(job_id).startswith("route:outbound")
+        stage = "TURTLEBOT_OUTBOUND" if is_outbound else "TURTLEBOT_DELIVERY"
+        route_label = (
+            "start → point1 → point2 → goal"
+            if is_outbound
+            else "goal → point2 → point1 → start"
+        )
         await _simulate_work(
             cfg.step_delay_sec,
             [
-                "[Mock TurtleBot] 출발 전 적재 상태 확인 완료",
-                f"[Mock TurtleBot] Nav2 자율주행 중 -> 목표 (x={goal_pose.x}m, y={goal_pose.y}m)",
-                "[Mock TurtleBot] Dobot 지정 도착점 도달 및 정지 완료",
+                f"[Mock TurtleBot] 출발 전 안전/적재 상태 확인 완료 ({route_label})",
+                f"[Mock TurtleBot] 자율주행 중 -> 목표 (x={goal_pose.x}m, y={goal_pose.y}m)",
+                (
+                    "[Mock TurtleBot] SO-ARM 도착점(goal) 도달 및 정지 완료"
+                    if is_outbound
+                    else "[Mock TurtleBot] Dobot 출발점(start) 복귀 및 정지 완료"
+                ),
             ],
             on_feedback,
         )
 
-        if cfg.fail_stage == "TURTLEBOT_DELIVERY":
+        if is_outbound and cfg.fail_stage == "TURTLEBOT_OUTBOUND":
             return StepActionResult(
                 success=False,
-                stage="TURTLEBOT_DELIVERY",
-                message="[Mock TurtleBot] 강제 실패 시뮬레이션: 자율주행 경로 차단 또는 목표 도달 실패.",
+                stage=stage,
+                message="[Mock TurtleBot] 강제 실패 시뮬레이션: 1번 이동(outbound) 경로 차단 또는 목표 도달 실패.",
+            )
+        if (not is_outbound) and cfg.fail_stage == "TURTLEBOT_DELIVERY":
+            return StepActionResult(
+                success=False,
+                stage=stage,
+                message="[Mock TurtleBot] 강제 실패 시뮬레이션: 2번 복귀(return) 경로 차단 또는 목표 도달 실패.",
             )
 
         return StepActionResult(
             success=True,
-            stage="TURTLEBOT_DELIVERY",
-            message="[Mock TurtleBot] 지정 도착점 복귀 완료.",
+            stage=stage,
+            message=(
+                "[Mock TurtleBot] 1번 이동(start→goal) 완료."
+                if is_outbound
+                else "[Mock TurtleBot] 2번 복귀(goal→start) 완료."
+            ),
             details={"job_id": job_id, "goal_pose": goal_pose.model_dump()},
         )
+
+    async def get_status(self) -> dict[str, object]:
+        return {
+            "connected": True,
+            "mode": self.mode,
+            "backend": "mock",
+            "dry_run": True,
+            "busy": False,
+            "ros_domain_id": 36,
+            "map_file": "soarm_map.yaml",
+            "pose_a": {"name": "start", "x": -0.0477, "y": 0.0480, "yaw_rad": -0.0099},
+            "pose_b": {"name": "goal", "x": -0.1731, "y": -0.5693, "yaw_rad": 0.5607},
+            "message": "TurtleBot3 MOCK 모드 연결됨 (Odom_AMCL_Kit start↔goal 좌표 반영)",
+        }
+
+    async def check_route(self, route: str = "outbound") -> dict[str, object]:
+        return {
+            "ok": True,
+            "route": route,
+            "message": f"[Mock TurtleBot] {route} 무이동 사전 점검 통과 (A↔wp_1↔wp_2↔B)",
+        }
+
+    async def align_at_a(self, apply: bool = False) -> dict[str, object]:
+        return {
+            "ok": True,
+            "applied": False,
+            "message": "[Mock TurtleBot] A 지점 정지 LiDAR 정렬 점검 통과 (이동 없음)",
+        }
+
+    async def run_route(
+        self,
+        route: str,
+        *,
+        execute: bool = False,
+        phase: str | None = None,
+        on_feedback: FeedbackCallback | None = None,
+    ) -> StepActionResult:
+        eff_route = "return" if route.strip().lower() == "return" else "outbound"
+        eff_phase = phase or ("B" if eff_route == "return" else "candidate")
+        if not execute:
+            msg = f"[Mock TurtleBot] {eff_route}({eff_phase}) 무이동 사전 점검 통과 (execute=False)"
+            if on_feedback:
+                await on_feedback(msg)
+            return StepActionResult(
+                success=True,
+                stage="TURTLEBOT_DELIVERY",
+                message=msg,
+                details={"route": eff_route, "phase": eff_phase, "execute": False},
+            )
+        target = (
+            Pose3D(x=-0.0477, y=0.0480, z=0.0, yaw=-0.0099, frame_id="map")
+            if eff_route == "return"
+            else Pose3D(x=-0.1731, y=-0.5693, z=0.0, yaw=0.5607, frame_id="map")
+        )
+        return await self.deliver(f"route:{eff_route}:{eff_phase}", target, on_feedback=on_feedback)
 
     async def emergency_stop(self) -> None:
         return None

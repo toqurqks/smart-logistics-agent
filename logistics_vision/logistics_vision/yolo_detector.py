@@ -291,8 +291,15 @@ class YoloDepthDetector:
                     continue
                 x, y, bw, bh = cv2.boundingRect(cnt)
                 bbox = (x, y, x + bw, y + bh)
-                u = x + bw // 2
-                v = y + bh // 2
+                moments = cv2.moments(cnt)
+                if moments["m00"] > 1e-6:
+                    u = int(round(moments["m10"] / moments["m00"]))
+                    v = int(round(moments["m01"] / moments["m00"]))
+                    u = max(x, min(x + bw - 1, u))
+                    v = max(y, min(y + bh - 1, v))
+                else:
+                    u = x + bw // 2
+                    v = y + bh // 2
                 if not self._in_roi(u, v):
                     continue
 
@@ -301,11 +308,12 @@ class YoloDepthDetector:
                     continue
 
                 fill_ratio = min(1.0, float(area) / max(1.0, float(bw * bh)))
+                area_score = min(1.0, float(area) / 2500.0)
                 candidates.append(
                     Detection3D(
                         class_name=f"{color_name.lower()}_block",
                         color_label=color_name,
-                        confidence=round(0.5 + 0.45 * fill_ratio, 3),
+                        confidence=round(0.40 + 0.40 * area_score + 0.18 * fill_ratio, 3),
                         bbox_xyxy=bbox,
                         center_px=(u, v),
                         x_m=pt_3d[0],

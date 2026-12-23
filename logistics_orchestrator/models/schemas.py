@@ -30,6 +30,7 @@ class WorkflowState(str, Enum):
     DETECTING = "DETECTING"
     DOBOT_PICK_PLACE = "DOBOT_PICK_PLACE"
     RAIL_TRANSFER = "RAIL_TRANSFER"
+    TURTLEBOT_OUTBOUND = "TURTLEBOT_OUTBOUND"
     SOARM_SORT = "SOARM_SORT"
     TURTLEBOT_DELIVERY = "TURTLEBOT_DELIVERY"
     COMPLETED = "COMPLETED"
@@ -176,7 +177,7 @@ class MockSimulationConfig(BaseModel):
     step_delay_sec: float = Field(1.0, ge=0.05, le=10.0, description="각 단계 시뮬레이션 소요 시간(초)")
     fail_stage: str | None = Field(
         None,
-        description="강제 실패시킬 단계 (None, DETECTING, DOBOT_PICK_PLACE, RAIL_TRANSFER, SOARM_SORT, TURTLEBOT_DELIVERY)",
+        description="강제 실패시킬 단계 (None, DETECTING, DOBOT_PICK_PLACE, RAIL_TRANSFER, TURTLEBOT_OUTBOUND, SOARM_SORT, TURTLEBOT_DELIVERY)",
     )
     override_camera_x: float = Field(0.05, description="Mock Depth 카메라 X 좌표 (m)")
     override_camera_y: float = Field(-0.03, description="Mock Depth 카메라 Y 좌표 (m)")
@@ -233,7 +234,7 @@ class VisionRuntimeConfigUpdate(BaseModel):
 
 
 # =============================================================================
-# 5. Hand-Eye 캘리브레이션 & Dobot MoveJ/MoveL 픽킹 경로 스키마
+# 5. Hand-Eye 캘리브레이션 & Dobot MoveL/MoveC 픽킹 경로 스키마
 # =============================================================================
 
 class CalibrationPointPair(BaseModel):
@@ -257,6 +258,24 @@ class CalibrationTuningUpdate(BaseModel):
     fine_offset_mm: list[float] | None = Field(None, description="미세 보정 [dx, dy, dz] (mm)")
     approach_height_mm: float | None = Field(None, ge=5.0, le=180.0, description="상공 접근 높이 (mm)")
     hover_test_offset_mm: float | None = Field(None, ge=-30.0, le=100.0, description="허공 안전 테스트 Z 오프셋 (mm)")
+    conveyor_place_pose_mm: list[float] | None = Field(
+        None,
+        description="고정 컨베이어 벨트 적재 좌표 [x, y, z] (mm)",
+    )
+    movec_fallback_policy: str | None = Field(
+        None,
+        description="MoveC 실패/알람 시 정책: 'movej' (자동 전환) 또는 'stop' (즉시 정지)",
+    )
+    use_fixed_pick_z: bool | None = Field(
+        None,
+        description="True이면 카메라 Z 대신 고정 파지 Z(fixed_pick_z_mm) 사용",
+    )
+    fixed_pick_z_mm: float | None = Field(
+        None,
+        ge=-50.0,
+        le=175.0,
+        description="고정 파지 Z 높이 (mm)",
+    )
     workspace_limits_mm: dict[str, list[float]] | None = Field(
         None,
         description="안전 작업 영역 {'x': [min, max], 'y': [min, max], 'z': [min, max]} (mm)",
@@ -270,6 +289,10 @@ class CalibrationStatusResponse(BaseModel):
     fine_offset_mm: list[float]
     approach_height_mm: float
     hover_test_offset_mm: float
+    conveyor_place_pose_mm: list[float] = Field(default_factory=lambda: [250.0, 0.0, 50.0])
+    movec_fallback_policy: str = "movej"
+    use_fixed_pick_z: bool = False
+    fixed_pick_z_mm: float = 57.0
     workspace_limits_mm: dict[str, list[float]]
     rmse_mm: float | None = None
     max_error_mm: float | None = None
@@ -282,11 +305,14 @@ class CalibrationStatusResponse(BaseModel):
 class DobotWaypoint(BaseModel):
     step: int
     name: str
-    motion: str  # "MoveJ", "MoveL", "IO_WAIT"
+    motion: str  # "MoveL", "MoveC", "MoveJ", "IO_WAIT"
     x_mm: float
     y_mm: float
     z_mm: float
     r_deg: float = 0.0
+    cir_x_mm: float | None = None
+    cir_y_mm: float | None = None
+    cir_z_mm: float | None = None
     suction: bool | None = None
     command: str
     note: str = ""
@@ -353,3 +379,138 @@ class DobotExecutePickResponse(BaseModel):
     plan: DobotPickPlanResponse
     executed_steps: int = 0
     message: str = ""
+
+
+# =============================================================================
+# 6. `factory_voice` 음성 / LLM 명령 연동 스키마
+# =============================================================================
+
+class VoiceCommandRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=200, description="한국어 음성 전사문 또는 텍스트 명령")
+    request_id: str | None = Field(None, description="중복 방지용 UUID (미전달 시 자동 생성)")
+    dry_run: bool = Field(False, description="True이면 파싱·검증만 수행하고 공정은 시작하지 않음")
+
+
+class VoiceCommandResponse(BaseModel):
+    request_id: str
+    accepted: bool
+    status: str  # ACCEPTED, ABORTED, CLARIFY, REJECTED, DUPLICATE, BUSY, UNAVAILABLE, IGNORED, ERROR
+    text: str
+    normalized_text: str = ""
+    color: str | None = None
+    quantity: int | None = None
+    parser_mode: str = "mock"
+    model: str | None = None
+    reason: str = ""
+    elapsed_ms: int = 0
+    timestamp: str = Field(default_factory=utc_now_iso)
+
+
+class VoiceConfigUpdate(BaseModel):
+    llm_mode: str | None = Field(None, description="auto, mock, ollama 중 선택")
+    model: str | None = Field(None, description="Ollama 모델 태그 (예: qwen3.5:9b)")
+
+
+class VoiceStatusResponse(BaseModel):
+    llm_mode: str
+    configured_model: str
+    active_parser: str
+    active_model: str | None = None
+    ollama_reachable: bool = False
+    ollama_models: list[str] = Field(default_factory=list)
+    whisper_available: bool = False
+    ros2_service_attached: bool = False
+    ros2_services: list[str] = Field(default_factory=list)
+    history: list[VoiceCommandResponse] = Field(default_factory=list)
+
+
+# =============================================================================
+# 7. Raspberry Pi 5 컨베이어 벨트 제어 스키마 (`/api/v1/rail/*`)
+# =============================================================================
+
+class RailStatusResponse(BaseModel):
+    connected: bool
+    mode: str
+    host: str = ""
+    port: int = 0
+    running: bool = False
+    direction: str = "CCW"
+    angle: int = 135
+    transfer_sec: float = 4.0
+    message: str = ""
+
+
+class RailTransferRequest(BaseModel):
+    duration_sec: float | None = Field(None, ge=0.1, le=30.0, description="정량 이송 시간(초)")
+    target_zone: str = Field("SOARM_SORT_ZONE", description="목표 구역 이름")
+    direction: str | None = Field(None, description="이동 방향: CCW(기본) 또는 CW")
+
+
+class RailServoRequest(BaseModel):
+    angle: int = Field(135, ge=90, le=180, description="서보 각도 (90~180°)")
+
+
+# =============================================================================
+# 8. RoboDK 디지털 트윈 (`BlockFactory.rdk`) 제어 스키마 (`/api/v1/twin/*`)
+# =============================================================================
+
+class TwinStatusResponse(BaseModel):
+    enabled: bool = True
+    connected: bool = False
+    sync_mode: str = "scripted"
+    route_shape: str = "U_SHAPED"
+    live_dobot_active: bool = False
+    live_waffle_active: bool = False
+    suction_active: bool = False
+    host: str = "127.0.0.1"
+    port: int = 0
+    station_name: str = ""
+    station_path: str = ""
+    phase: str = "DISCONNECTED"
+    busy: bool = False
+    active_color: str = "RED"
+    waffle_location: str = "START"
+    tick_sec: float = 0.035
+    last_error: str | None = None
+
+
+class TwinConfigUpdate(BaseModel):
+    enabled: bool | None = None
+    sync_mode: str | None = Field(
+        None,
+        description="동기화 모드: scripted(좌표 기반 ㄷ자 시뮬레이션) | ros_mirror(실제 ROS 2 실시간 모방)",
+    )
+    host: str | None = None
+    port: int | None = Field(None, ge=0, le=65535, description="0이면 자동 탐색(20501/20500/20576)")
+    tick_sec: float | None = Field(None, ge=0.0, le=0.2, description="프레임 간 지연 시간(초)")
+
+
+class TwinDemoRequest(BaseModel):
+    target_color: TargetColor = Field(TargetColor.RED, description="시연할 블록 색상 (RED 또는 BLUE)")
+
+
+# =============================================================================
+# 9. TurtleBot3 SLAM/Nav2 (`TurtleBot36 · soarm_map`) 제어 스키마 (`/api/v1/turtlebot/*`)
+# =============================================================================
+
+class TurtleBotStatusResponse(BaseModel):
+    connected: bool = False
+    mode: str = "mock"
+    backend: str = "mock"
+    dry_run: bool = True
+    busy: bool = False
+    ros_domain_id: int = 36
+    map_file: str = "soarm_map.yaml"
+    pose_a: dict | None = None
+    pose_b: dict | None = None
+    message: str = ""
+
+
+class TurtleBotCheckRequest(BaseModel):
+    route: str = Field("outbound", description="점검 대상: outbound | return | align_a")
+
+
+class TurtleBotNavigateRequest(BaseModel):
+    route: str = Field("outbound", description="경로: outbound(A->B) | return(B->A)")
+    execute: bool = Field(False, description="False=무이동 사전 점검(기본 안전값), True=실제 Nav2 이동 요청")
+    phase: str | None = Field(None, description="선택 구간 (outbound: start|left|1|2|B|candidate / return: B|wp_1|stage)")

@@ -19,6 +19,7 @@ from adapters.mock_adapters import (
 )
 from adapters.dobot_magician_adapter import DobotMagicianAdapter
 from adapters.realsense_vision_adapter import RealSenseVisionAdapter
+from adapters.tcp_rail_adapter import TcpRailAdapter
 from adapters.ros2_adapters import (
     INTERFACES_AVAILABLE,
     ROS2_AVAILABLE,
@@ -76,7 +77,12 @@ def create_adapter_bundle(
     else:
         dobot = MockDobotAdapter(runtime)
 
-    rail = ROS2RailAdapter(bridge, cfg) if modes["rail"] == "ros2" else MockRailAdapter(runtime)  # type: ignore[arg-type]
+    if modes["rail"] == "ros2":
+        rail = ROS2RailAdapter(bridge, cfg)  # type: ignore[arg-type]
+    elif modes["rail"] in {"tcp", "rp5", "pi"}:
+        rail = TcpRailAdapter(cfg)
+    else:
+        rail = MockRailAdapter(runtime)
     soarm = ROS2SoArmAdapter(bridge, cfg) if modes["soarm"] == "ros2" else MockSoArmAdapter(runtime)  # type: ignore[arg-type]
     turtlebot = (
         ROS2TurtleBotAdapter(bridge, cfg) if modes["turtlebot"] == "ros2" else MockTurtleBotAdapter(runtime)  # type: ignore[arg-type]
@@ -89,5 +95,6 @@ def create_adapter_bundle(
         soarm=soarm,
         turtlebot=turtlebot,
         shutdown_hooks=shutdown_hooks,
+        ros2_bridge=bridge,
     )
     return bundle, runtime

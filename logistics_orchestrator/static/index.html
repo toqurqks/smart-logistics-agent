@@ -55,13 +55,17 @@
           <span class="step-badge">3</span>
           <span class="step-name">컨베이어</span>
         </div>
-        <div class="step" data-stage="SOARM_SORT">
+        <div class="step" data-stage="TURTLEBOT_OUTBOUND">
           <span class="step-badge">4</span>
+          <span class="step-name">TB 출발</span>
+        </div>
+        <div class="step" data-stage="SOARM_SORT">
+          <span class="step-badge">5</span>
           <span class="step-name">SO-ARM</span>
         </div>
         <div class="step" data-stage="TURTLEBOT_DELIVERY">
-          <span class="step-badge">5</span>
-          <span class="step-name">TurtleBot</span>
+          <span class="step-badge">6</span>
+          <span class="step-name">TB 복귀</span>
         </div>
         <div class="step" data-stage="COMPLETED">
           <span class="step-badge">✓</span>
@@ -145,6 +149,23 @@
         <div class="ops-right">
           <section class="card">
             <div class="card-head">
+              <div>
+                <h2 class="card-title">음성 · LLM 명령</h2>
+                <span class="sub">factory_voice 연동 (한국어 의도 검증)</span>
+              </div>
+              <span id="voiceEngineBadge" class="pill"><span class="dot"></span>확인 중</span>
+            </div>
+
+            <div class="voice-bar">
+              <button id="voiceMicBtn" class="btn-ghost btn-sm" onclick="toggleVoiceMic()">🎤 음성</button>
+              <input id="voiceCmdInput" type="text" placeholder="예: 빨간 블록 하나 분류해 줘 / 바람 블록 하나 옮겨줘" onkeydown="if(event.key==='Enter') submitVoiceText()" />
+              <button id="voiceSendBtn" class="btn-teal btn-sm" onclick="submitVoiceText()">실행</button>
+            </div>
+            <div id="voiceFeedbackLine" class="voice-feedback">음성 버튼 또는 텍스트로 명령하세요. (예: 빨간 블록 하나 분류해 줘)</div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
               <h2 class="card-title">공정 시작</h2>
               <span class="sub">음성 Fallback 수동 제어</span>
             </div>
@@ -171,7 +192,7 @@
               </label>
               <label class="switch">
                 <input type="checkbox" id="turtlebotToggle" checked onchange="toggleTurtlebot(this.checked)" />
-                <span>TurtleBot 복귀 포함</span>
+                <span>TurtleBot 왕복 포함 (출발·복귀)</span>
               </label>
             </div>
           </section>
@@ -247,10 +268,10 @@
       </div>
 
       <div class="grid-2">
-        <!-- Left: MoveJ / MoveL Pick Plan & Execute -->
+        <!-- Left: MoveL -> MoveL -> MoveL Pick Plan & Execute -->
         <section class="card">
           <div class="card-head">
-            <h2 class="card-title">MoveJ / MoveL 픽킹 실행</h2>
+            <h2 class="card-title">MoveL → MoveL → MoveL 픽킹 실행</h2>
             <span class="sub">지시된 블록 자동 좌표 변환</span>
           </div>
 
@@ -333,6 +354,44 @@
             </div>
           </div>
 
+          <div style="margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);">
+            <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom: 6px;">
+              <span class="sub" style="font-weight: 700;">고정 컨베이어 적재 좌표 (mm)</span>
+              <button class="btn-ghost btn-sm" onclick="fillConveyorFromCurrentPose()">현재 좌표 불러오기</button>
+            </div>
+            <div class="mock-form" style="grid-template-columns: repeat(3, 1fr); margin-bottom: 0;">
+              <div class="field">
+                <label>Place X (mm)</label>
+                <input type="number" id="placeX" step="1" value="250" />
+              </div>
+              <div class="field">
+                <label>Place Y (mm)</label>
+                <input type="number" id="placeY" step="1" value="0" />
+              </div>
+              <div class="field">
+                <label>Place Z (mm)</label>
+                <input type="number" id="placeZ" step="1" value="50" />
+              </div>
+            </div>
+            <div class="field" style="margin-top: 8px;">
+              <label>수평 MoveL 실패/알람 시 동작 정책</label>
+              <select id="tuneMovecFallback">
+                <option value="movej">알람 해제 후 안전고도 MoveJ 자동 전환 (권장)</option>
+                <option value="stop">즉시 정지 (오류 반환)</option>
+              </select>
+            </div>
+            <div style="display:flex; align-items:center; gap:10px; margin-top: 10px; flex-wrap:wrap;">
+              <label class="inline" style="gap:6px; font-size:12px; font-weight:600;">
+                <input type="checkbox" id="tuneUseFixedZ" />
+                파지 Z 고정 사용
+              </label>
+              <label class="inline" style="gap:6px; font-size:12px; color:var(--muted);">
+                고정 Z (mm)
+                <input type="number" id="tuneFixedZ" step="0.5" value="57" style="width: 84px;" />
+              </label>
+            </div>
+          </div>
+
           <details class="drawer">
             <summary>Hand-Eye 기준점 재측정 (4~6점 Kabsch SVD)</summary>
             <div class="drawer-body">
@@ -363,6 +422,96 @@
           </details>
         </section>
       </div>
+
+      <!-- Conveyor Belt (Raspberry Pi 5 TCP :5005) Direct Control Card -->
+      <section class="card" style="margin-top: 16px;">
+        <div class="card-head">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <h2 class="card-title">컨베이어 벨트 제어</h2>
+            <span id="railStatusPill" class="pill warn"><span class="dot"></span>확인 중</span>
+            <span id="railMetaText" class="sub">Raspberry Pi 5 · TCP :5005</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn-ghost btn-sm" onclick="refreshRailStatus()">상태 조회</button>
+            <button class="btn-teal btn-sm" onclick="runRailTransfer()">정량 이송 테스트</button>
+            <button class="btn-blue btn-sm" onclick="startRail()">연속 시작</button>
+            <button class="btn-danger btn-sm" onclick="stopRail()">즉시 정지</button>
+          </div>
+        </div>
+        <div class="btn-row">
+          <label class="inline" style="gap:6px; font-size:12px;">
+            이송 시간 (초)
+            <input type="number" id="railDurationSec" step="0.5" min="0.1" max="30" value="4.0" style="width: 78px;" />
+          </label>
+          <label class="inline" style="gap:6px; font-size:12px;">
+            서보 각도 (°)
+            <input type="number" id="railServoAngle" step="5" min="90" max="180" value="135" style="width: 78px;" />
+          </label>
+          <button class="btn-ghost btn-sm" onclick="setRailServo()">서보 이동</button>
+        </div>
+      </section>
+
+      <!-- RoboDK Digital Twin (BlockFactory.rdk) Control Card -->
+      <section class="card" style="margin-top: 16px;">
+        <div class="card-head">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <h2 class="card-title">RoboDK 디지털 트윈 (BlockFactory.rdk)</h2>
+            <span id="twinStatusPill" class="pill warn"><span class="dot"></span>확인 중</span>
+            <span id="twinMetaText" class="sub">127.0.0.1:20501 · BlockFactory</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn-ghost btn-sm" onclick="connectTwin()">연결 확인</button>
+            <button class="btn-ghost btn-sm" onclick="resetTwinScene()">씬 초기화</button>
+            <button class="btn-red btn-sm" onclick="runTwinDemo('RED')">RED 트윈 시연</button>
+            <button class="btn-blue btn-sm" onclick="runTwinDemo('BLUE')">BLUE 트윈 시연</button>
+          </div>
+        </div>
+        <div class="btn-row">
+          <label class="switch">
+            <input type="checkbox" id="twinEnabledToggle" checked onchange="toggleTwinEnabled(this.checked)" />
+            <span>실시간 공정 자동 연동</span>
+          </label>
+          <label class="inline" style="gap:6px; font-size:12px;">
+            동기화 모드
+            <select id="twinSyncMode" onchange="changeTwinSyncMode(this.value)">
+              <option value="scripted">기존 좌표 시뮬레이션 (ㄷ자 경로)</option>
+              <option value="ros_mirror">실제 ROS 2 실시간 모방</option>
+            </select>
+          </label>
+          <span class="sub">좌측 케이스 우회 ㄷ자 경로 및 /dobot/pose·/odom 실시간 모방을 전환할 수 있습니다.</span>
+        </div>
+      </section>
+
+      <!-- TurtleBot3 SLAM/Nav2 (TurtleBot36 · soarm_map) Control Card -->
+      <section class="card" style="margin-top: 16px;">
+        <div class="card-head">
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <h2 class="card-title">TurtleBot3 SLAM 자율주행 (TurtleBot36 · soarm_map)</h2>
+            <span id="turtlebotStatusPill" class="pill warn"><span class="dot"></span>확인 중</span>
+            <span id="turtlebotMetaText" class="sub">ROS_DOMAIN_ID=36 · dry_run 안전모드</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn-ghost btn-sm" onclick="refreshTurtleBotStatus()">상태 조회</button>
+            <button class="btn-teal btn-sm" onclick="checkTurtleBotRoute()">무이동 점검</button>
+            <button class="btn-ghost btn-sm" onclick="alignTurtleBotAtA()">A 정렬 점검</button>
+            <button class="btn-blue btn-sm" onclick="runTurtleBotNavigate()">경로 실행</button>
+            <button class="btn-danger btn-sm" onclick="stopTurtleBot()">즉시 정지</button>
+          </div>
+        </div>
+        <div class="btn-row">
+          <label class="inline" style="gap:6px; font-size:12px;">
+            경로
+            <select id="turtlebotRouteSelect">
+              <option value="outbound">1번 이동: start → point1 → point2 → goal</option>
+              <option value="return">2번 복귀: goal → point2 → point1 → start</option>
+            </select>
+          </label>
+          <label class="switch">
+            <input type="checkbox" id="turtlebotExecuteToggle" />
+            <span>실제 이동 허용 (기본 OFF = 무이동 점검)</span>
+          </label>
+        </div>
+      </section>
     </div>
 
     <!-- ===================================================================
@@ -407,6 +556,7 @@
                 <option value="DETECTING">DETECTING</option>
                 <option value="DOBOT_PICK_PLACE">DOBOT_PICK_PLACE</option>
                 <option value="RAIL_TRANSFER">RAIL_TRANSFER</option>
+                <option value="TURTLEBOT_OUTBOUND">TURTLEBOT_OUTBOUND</option>
                 <option value="SOARM_SORT">SOARM_SORT</option>
                 <option value="TURTLEBOT_DELIVERY">TURTLEBOT_DELIVERY</option>
               </select>
@@ -451,6 +601,15 @@
           <!-- Column 1: Triggers / Inputs -->
           <div class="arch-col">
             <div class="arch-col-title">1. 입력 계층 (Trigger)</div>
+
+            <div class="arch-node">
+              <div class="arch-node-head">
+                <strong>factory_voice (Whisper + Qwen/Rule)</strong>
+                <span class="pill">ROS2 + REST</span>
+              </div>
+              <div class="arch-node-desc">한국어 ASR 보정 · 의도 검증 · 재질문/거절 · 중단</div>
+              <code class="arch-endpoint">POST /api/v1/voice/command · /audio · Srv /mock/factory/submit_sort_job</code>
+            </div>
 
             <div class="arch-node">
               <div class="arch-node-head">
@@ -522,7 +681,7 @@
                 <strong>logistics_dobot (dobot_action_server)</strong>
                 <span id="arch-mode-dobot" class="pill"><span class="dot"></span>-</span>
               </div>
-              <div class="arch-node-desc">Dobot Magician USB Serial · 선상승 MoveL→MoveJ→MoveL</div>
+              <div class="arch-node-desc">Dobot Magician USB Serial · MoveL→MoveL→MoveL → 흡착ON → 컨베이어 → 하강 → 흡착OFF → 상승</div>
               <code class="arch-endpoint">Action /dobot/pick_place · Topic /dobot/pose · Srv home/suction/estop</code>
             </div>
 
@@ -532,7 +691,7 @@
                 <span id="arch-mode-rail" class="pill"><span class="dot"></span>-</span>
               </div>
               <div class="arch-node-desc">컨베이어 레일 정량 이송 · 종점 센서 확인</div>
-              <code class="arch-endpoint">Action /rail/transfer (arrived_at_end 검증)</code>
+              <code class="arch-endpoint">Action /rail/transfer · TCP 192.168.110.137:5005</code>
             </div>
 
             <div class="arch-node">
@@ -551,6 +710,15 @@
               </div>
               <div class="arch-node-desc">TurtleBot3 Nav2 자율주행 복귀 (ON/OFF 토글)</div>
               <code class="arch-endpoint">Action /turtlebot/deliver (unit quaternion 적용)</code>
+            </div>
+
+            <div class="arch-node">
+              <div class="arch-node-head">
+                <strong>RoboDK 디지털 트윈 (BlockFactory.rdk)</strong>
+                <span class="pill ok"><span class="dot"></span>TWIN</span>
+              </div>
+              <div class="arch-node-desc">Dobot · 컨베이어 · Waffle · SO-ARM 실시간 3D 동기화</div>
+              <code class="arch-endpoint">REST /api/v1/twin/* · TCP 127.0.0.1:20501</code>
             </div>
           </div>
         </div>
@@ -590,7 +758,7 @@
                   <td><span class="wp-motion-j">Action</span></td>
                   <td><code>/dobot/pick_place</code></td>
                   <td><code>DobotPickPlace.action</code></td>
-                  <td>선상승·MoveJ/L·적재</td>
+                  <td>9단계 MoveL 시퀀스·흡착</td>
                 </tr>
                 <tr>
                   <td><span class="wp-motion-io">Topic</span></td>
@@ -643,13 +811,14 @@
           </div>
 
           <div class="coord-box">
-            <h4>2. 바구니 회피 MoveJ / MoveL 시퀀스</h4>
+            <h4>2. 바구니 회피 9단계 MoveL 시퀀스</h4>
             <div class="arch-step-list">
               <div><span class="wp-motion-io">0. ALARM CLEAR</span> 모션 시작 전 알람(빨간 LED) 자동 해제</div>
-              <div><span class="wp-motion-l">1. PRE_LIFT (MoveL)</span> 현재 위치에서 바구니 상공(<code>+85mm</code>)으로 수직 선상승</div>
-              <div><span class="wp-motion-j">2. APPROACH (MoveJ)</span> 바구니 상공 안전 높이로 수평 이동</div>
-              <div><span class="wp-motion-l">3. DESCEND (MoveL)</span> Z축 수직 직선 하강 → 흡착 ON</div>
-              <div><span class="wp-motion-l">4. RETRACT (MoveL)</span> Z축 수직 상승으로 바구니 탈출 → 적재 이동</div>
+              <div><span class="wp-motion-l">1. LIFT_TO_SAFE_Z (MoveL)</span> 현재 위치에서 안전 고도(<code>+85mm</code>) 수직 상승</div>
+              <div><span class="wp-motion-l">2. APPROACH_PICK (MoveL)</span> 블록 상공 수평 이동 (알람 시 <code>MoveJ</code> 폴백)</div>
+              <div><span class="wp-motion-l">3. DESCEND_PICK (MoveL)</span> Z축 수직 하강 → <span class="wp-motion-io">4. 흡착 ON</span></div>
+              <div><span class="wp-motion-l">5. RETRACT_PICK (MoveL)</span> 안전 고도 상승 → <span class="wp-motion-l">6. APPROACH_PLACE (MoveL)</span> 컨베이어 이동</div>
+              <div><span class="wp-motion-l">7. DESCEND_PLACE (MoveL)</span> 아래로 하강 → <span class="wp-motion-io">8. 흡착 OFF</span> → <span class="wp-motion-l">9. RETRACT_PLACE (MoveL)</span> 재상승</div>
             </div>
           </div>
         </section>
