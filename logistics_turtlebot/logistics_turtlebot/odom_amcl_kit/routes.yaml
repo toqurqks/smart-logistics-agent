@@ -1,0 +1,49 @@
+missions:
+  outbound:
+  - name: start
+    pose:
+    - 0.170378
+    - 0.289229
+    - 3.134669
+  - name: point1
+    pose:
+    - 1.069796
+    - 0.163334
+    - 3.056325
+    reverse: true
+  - name: point2
+    pose:
+    - 1.246116
+    - 0.986716
+    - 2.955013
+    reverse: false
+  - name: goal
+    pose:
+    - 0.384182
+    - 1.173471
+    - 3.033925
+    reverse: false
+  return:
+  - name: goal
+    pose:
+    - 0.384182
+    - 1.173471
+    - 3.033925
+  - name: point2
+    pose:
+    - 1.246116
+    - 0.986716
+    - 2.955013
+    reverse: true
+  - name: point1
+    pose:
+    - 1.069796
+    - 0.163334
+    - 3.056325
+    reverse: false
+  - name: start
+    pose:
+    - 0.170378
+    - 0.289229
+    - 3.134669
+    reverse: false

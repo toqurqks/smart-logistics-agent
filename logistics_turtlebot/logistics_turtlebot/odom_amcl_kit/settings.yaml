@@ -1,0 +1,5 @@
+domain: 36
+model: waffle_pi
+lds: LDS-03
+map: maps/soarm_map_v2.yaml
+example_only: false

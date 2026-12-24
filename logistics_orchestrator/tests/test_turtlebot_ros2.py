@@ -245,12 +245,14 @@ def test_turtlebot_rest_endpoints() -> None:
 
 def test_odom_amcl_backend_summary_commands_and_parser() -> None:
     mod = _import_turtlebot_server()
-    kit_dir = Path("/home/ssafy/Downloads/turtle/Odom_AMCL_Kit")
+    kit_dir = Path(mod.BUNDLED_ODOM_AMCL_DIR)
+    assert (kit_dir / "preview.py").exists()
+    assert (kit_dir / "fastdds_unicast.xml").exists()
     summary = mod.load_odom_amcl_summary(kit_dir)
     assert summary["pose_a"]["name"] == "start"
     assert summary["pose_b"]["name"] == "goal"
-    assert abs(summary["pose_a"]["x"] - (-0.047724)) < 1e-5
-    assert abs(summary["pose_b"]["x"] - (-0.173139)) < 1e-5
+    assert abs(summary["pose_a"]["x"] - 0.170378) < 1e-5
+    assert abs(summary["pose_b"]["x"] - 0.384182) < 1e-5
     assert len(summary["outbound_waypoints"]) == 4
     assert len(summary["return_waypoints"]) == 4
 

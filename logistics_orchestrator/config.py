@@ -174,22 +174,22 @@ class ServerConfig:
     # TurtleBot 실측 출발점(start) 및 SO-ARM 도착점(goal) 좌표 (`Odom_AMCL_Kit/routes.yaml`, map 프레임, m/rad)
     turtlebot_home_pose_m: dict[str, float] = field(
         default_factory=lambda: {
-            "x": -0.0477,
-            "y": 0.0480,
+            "x": 0.1704,
+            "y": 0.2892,
             "z": 0.000,
             "roll": 0.0,
             "pitch": 0.0,
-            "yaw": -0.0099,
+            "yaw": 3.1347,
         }
     )
     turtlebot_dock_b_pose_m: dict[str, float] = field(
         default_factory=lambda: {
-            "x": -0.1731,
-            "y": -0.5693,
+            "x": 0.3842,
+            "y": 1.1735,
             "z": 0.000,
             "roll": 0.0,
             "pitch": 0.0,
-            "yaw": 0.5607,
+            "yaw": 3.0339,
         }
     )
 

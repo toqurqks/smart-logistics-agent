@@ -60,7 +60,12 @@ except ImportError:
     ROS2_AVAILABLE = False
 
 DEFAULT_ROUTES_DIR = Path(__file__).resolve().parent / "routes36"
-DEFAULT_ODOM_AMCL_DIR = Path("/home/ssafy/Downloads/turtle/Odom_AMCL_Kit")
+BUNDLED_ODOM_AMCL_DIR = Path(__file__).resolve().parent / "odom_amcl_kit"
+DEFAULT_ODOM_AMCL_DIR = (
+    Path("/home/ssafy/Downloads/turtle/Odom_AMCL_Kit")
+    if Path("/home/ssafy/Downloads/turtle/Odom_AMCL_Kit").exists()
+    else BUNDLED_ODOM_AMCL_DIR
+)
 VALID_OUTBOUND_PHASES = {"start", "left", "1", "2", "B", "candidate"}
 VALID_RETURN_PHASES = {"B", "wp_1", "stage"}
 _DIST_RE = re.compile(r"\bd=([0-9]+(?:\.[0-9]+)?)m\b")

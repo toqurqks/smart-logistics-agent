@@ -13,6 +13,8 @@ setup(
             "routes36/outbound_trace/*",
             "routes36/outbound_trace/tracks/*",
             "routes36/remap36/*",
+            "odom_amcl_kit/*",
+            "odom_amcl_kit/maps/*",
         ],
     },
     data_files=[
